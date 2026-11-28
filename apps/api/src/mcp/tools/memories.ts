@@ -15,14 +15,19 @@ import { mcpServices } from "./services.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
 
-/** Full memory for `get_memory`/`save_memory`; list views use the snippet form. */
-const presentMemory = (m: Memory) =>
+/**
+ * Full memory for `get_memory`/`save_memory`; list views use the snippet form.
+ * `project` is the project key; `projectId` stays for older clients.
+ */
+const presentMemory = (m: Memory, project: string) =>
   compactObject({
     id: m.id,
+    project,
     projectId: m.projectId,
     title: m.title,
     body: m.body,
     tags: m.tags,
+    supersededBy: m.supersededBy ?? undefined,
     createdBy: m.createdBy,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
@@ -33,26 +38,36 @@ const PURGE_NOTE =
   "Soft-delete a memory (restorable via restore). purge=true permanently removes an already-deleted memory; agents may purge memories.";
 
 export function registerMemoryTools(server: McpServer, ctx: McpContext) {
-  const { memories, trash } = mcpServices(ctx);
+  const { memories, projects, trash } = mcpServices(ctx);
+  const present = (m: Memory) =>
+    presentMemory(m, projects.get(m.projectId).key);
 
   defineTool(
     server,
     ctx,
     "list_memories",
-    "List a project's memories (titled markdown notes), most recently updated first. Bodies are snippets; use get_memory for the full text.",
+    "List a project's memories (titled markdown notes), most recently updated first. Superseded ones are hidden unless includeSuperseded. Bodies are snippets; use get_memory for the full text.",
     READ_ONLY,
     {
       project: projectRef,
-      query: z.string().optional().describe("Match title or body."),
+      query: z
+        .string()
+        .optional()
+        .describe("Words in title or body (any order; last word a prefix)."),
       tags: z.array(z.string()).optional().describe("All must be present."),
       includeDeleted: z.boolean().optional(),
+      includeSuperseded: z.boolean().optional(),
       ...mcpPaginationShape,
     },
-    ({ project, ...q }) => {
-      const page = memories.list(project, q);
+    ({ project, includeSuperseded, ...q }) => {
+      const page = memories.list(project, {
+        ...q,
+        includeSuperseded: includeSuperseded ?? false,
+      });
+      const key = projects.get(project).key;
       return {
         items: page.items.map((m) => ({
-          ...presentMemory(m),
+          ...presentMemory(m, key),
           body: undefined,
           bodySnippet: descriptionSnippet(m.body),
         })),
@@ -68,7 +83,7 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     "Get a memory with its full markdown body.",
     READ_ONLY,
     { id: z.string().min(1).describe("Memory id.") },
-    ({ id }) => presentMemory(memories.get(id)),
+    ({ id }) => present(memories.get(id)),
   );
 
   defineTool(
@@ -86,9 +101,16 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
         .optional()
         .describe("Markdown; replaces the whole text."),
       tags: z.array(z.string()).optional().describe("Replaces the whole set."),
+      supersededBy: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          "Id of the newer memory (same project) replacing this one; null clears.",
+        ),
       expectedUpdatedAt: z.string().optional(),
     },
-    (args) => presentMemory(memories.save(ctx.actor, args)),
+    (args) => present(memories.save(ctx.actor, args)),
   );
 
   defineTool(

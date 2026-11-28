@@ -48,6 +48,8 @@ export const listMemoriesQuerySchema = z.object({
             .filter(Boolean),
     ),
   includeDeleted: queryBooleanSchema.optional(),
+  /** Default true here: `?includeSuperseded=false` hides superseded memories. */
+  includeSuperseded: queryBooleanSchema.optional(),
   ...pageQuerySchema.shape,
 });
 

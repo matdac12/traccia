@@ -882,8 +882,14 @@ function purgeRows(
       .run();
     tx.delete(todos).where(inArray(todos.id, sets.todoIds)).run();
   }
-  if (sets.memoryIds.length)
+  if (sets.memoryIds.length) {
+    // Memories superseded by a purged one lose the pointer (self foreign key).
+    tx.update(memories)
+      .set({ supersededBy: null })
+      .where(inArray(memories.supersededBy, sets.memoryIds))
+      .run();
     tx.delete(memories).where(inArray(memories.id, sets.memoryIds)).run();
+  }
   if (sets.documentIds.length)
     tx.delete(documents).where(inArray(documents.id, sets.documentIds)).run();
   if (sets.milestoneIds.length)

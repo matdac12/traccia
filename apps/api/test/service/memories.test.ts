@@ -162,9 +162,9 @@ describe("memories: list", () => {
     expect(new Set(ids)).toEqual(new Set([a.id, b.id]));
   });
 
-  it("filters by query over title and body, treating LIKE wildcards literally", () => {
+  it("filters by full-text query over title and body (FTS5: any word order, last word a prefix, punctuation inert)", () => {
     const { services, save, project } = setup();
-    save("Deploy steps", { body: "run it" });
+    save("Deploy steps", { body: "run it on the server" });
     save("Other", { body: "contains Deploy word" });
     save("Percent", { body: "100% sure" });
     save("Nope");
@@ -174,9 +174,25 @@ describe("memories: list", () => {
         .items.map((m) => m.title)
         .sort();
     expect(titles("deploy")).toEqual(["Deploy steps", "Other"]);
+    expect(titles("server deploy")).toEqual(["Deploy steps"]);
+    expect(titles("depl")).toEqual(["Deploy steps", "Other"]);
     expect(titles("100%")).toEqual(["Percent"]);
-    expect(titles("%")).toEqual(["Percent"]);
-    expect(titles("_")).toEqual([]);
+    expect(titles('"* AND (')).toEqual([]);
+    expect(titles("%")).toEqual([]);
+  });
+
+  it("with includeDeleted, query falls back to a substring match so deleted memories are found", () => {
+    const { services, save, project } = setup();
+    const gone = save("Deploy old");
+    save("Deploy new");
+    services.memories.delete("you", gone.id);
+    const titles = (includeDeleted: boolean) =>
+      services.memories
+        .list(project.id, { query: "deploy", includeDeleted })
+        .items.map((m) => m.title)
+        .sort();
+    expect(titles(false)).toEqual(["Deploy new"]);
+    expect(titles(true)).toEqual(["Deploy new", "Deploy old"]);
   });
 
   it("AND-filters tags", () => {
@@ -221,6 +237,87 @@ describe("memories: list", () => {
       ["a", true],
       ["b", false],
     ]);
+  });
+});
+
+describe("memories: supersededBy", () => {
+  it("is null by default, set on create or update, and cleared by null", () => {
+    const { services, save } = setup();
+    const old = save("old");
+    expect(old.supersededBy).toBeNull();
+    const fresh = save("fresh");
+    const u = services.memories.save("agent", {
+      id: old.id,
+      supersededBy: fresh.id,
+    });
+    expect(u.supersededBy).toBe(fresh.id);
+    expect(services.memories.get(old.id).supersededBy).toBe(fresh.id);
+    const c = save("older", { supersededBy: fresh.id });
+    expect(c.supersededBy).toBe(fresh.id);
+    expect(
+      services.memories.save("you", { id: old.id, supersededBy: null })
+        .supersededBy,
+    ).toBeNull();
+  });
+
+  it("rejects itself (validation_error), a missing or deleted target (not_found) and another project's memory (validation_error)", () => {
+    const { services, save } = setup();
+    const m = save("m");
+    const gone = save("gone");
+    services.memories.delete("you", gone.id);
+    const other = services.projects.create("you", { name: "Other" });
+    const elsewhere = services.memories.save("you", {
+      project: other.id,
+      title: "elsewhere",
+    });
+    const supersede = (supersededBy: string) =>
+      code(() => services.memories.save("agent", { id: m.id, supersededBy }));
+    expect(supersede(m.id)).toBe("validation_error");
+    expect(supersede("nope")).toBe("not_found");
+    expect(supersede(gone.id)).toBe("not_found");
+    expect(supersede(elsewhere.id)).toBe("validation_error");
+    expect(code(() => save("new", { supersededBy: elsewhere.id }))).toBe(
+      "validation_error",
+    );
+    expect(services.memories.get(m.id).supersededBy).toBeNull();
+  });
+
+  it("list hides superseded memories only when includeSuperseded is false", () => {
+    const { services, save, project } = setup();
+    const fresh = save("Deploy fresh");
+    save("Deploy old", { supersededBy: fresh.id });
+    const titles = (input: Record<string, unknown> = {}) =>
+      services.memories
+        .list(project.id, input)
+        .items.map((m) => m.title)
+        .sort();
+    expect(titles()).toEqual(["Deploy fresh", "Deploy old"]);
+    expect(titles({ includeSuperseded: true })).toEqual([
+      "Deploy fresh",
+      "Deploy old",
+    ]);
+    expect(titles({ includeSuperseded: false })).toEqual(["Deploy fresh"]);
+    expect(titles({ includeSuperseded: false, query: "deploy" })).toEqual([
+      "Deploy fresh",
+    ]);
+  });
+
+  it("purging the replacement clears the pointer instead of failing on the foreign key", async () => {
+    const { services, save } = setup();
+    const fresh = save("fresh");
+    const old = save("old", { supersededBy: fresh.id });
+    services.memories.delete("you", fresh.id);
+    await services.memories.purge("you", fresh.id);
+    expect(services.memories.get(old.id).supersededBy).toBeNull();
+  });
+
+  it("a project purge removes memories that supersede each other", async () => {
+    const { services, save, project, db } = setup();
+    const fresh = save("fresh");
+    save("old", { supersededBy: fresh.id });
+    services.trash.softDelete("you", "project", project.id);
+    await services.trash.purge("you", "project", project.id);
+    expect(db.select().from(memories).all()).toEqual([]);
   });
 });
 

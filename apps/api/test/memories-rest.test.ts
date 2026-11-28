@@ -95,6 +95,31 @@ describe("memories REST", () => {
     });
   });
 
+  it("lists superseded memories by default (the dashboard shows them all); ?includeSuperseded=false hides them", async () => {
+    const { call, project, db } = setup();
+    const services = createServices({ db, defaultIssueKey: "MAT" });
+    const fresh = services.memories.save("agent", {
+      project: project.id,
+      title: "fresh",
+    });
+    const old = services.memories.save("agent", {
+      project: project.id,
+      title: "old",
+      supersededBy: fresh.id,
+    });
+    const base = `/v1/projects/${project.id}/memories`;
+    const titles = async (qs = "") =>
+      ((await (await call("GET", `${base}${qs}`)).json()) as any).items
+        .map((m: any) => m.title)
+        .sort();
+    expect(await titles()).toEqual(["fresh", "old"]);
+    expect(await titles("?includeSuperseded=true")).toEqual(["fresh", "old"]);
+    expect(await titles("?includeSuperseded=false")).toEqual(["fresh"]);
+    expect(
+      await (await call("GET", `/v1/memories/${old.id}`)).json(),
+    ).toMatchObject({ supersededBy: fresh.id });
+  });
+
   it("returns 409 with currentUpdatedAt on a stale write (body and If-Match)", async () => {
     const { call, hAgent, project } = setup();
     const m = (await (

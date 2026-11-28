@@ -195,14 +195,15 @@ Soft-delete an attachment (restorable). purge=true permanently removes an alread
 
 ## list_memories
 
-List a project's memories (titled markdown notes), most recently updated first. Bodies are snippets; use get_memory for the full text.
+List a project's memories (titled markdown notes), most recently updated first. Superseded ones are hidden unless includeSuperseded. Bodies are snippets; use get_memory for the full text.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `project` | string | yes | Project key, name or id. |
-| `query` | string | no | Match title or body. |
+| `query` | string | no | Words in title or body (any order; last word a prefix). |
 | `tags` | string[] | no | All must be present. |
 | `includeDeleted` | boolean | no |  |
+| `includeSuperseded` | boolean | no |  |
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
@@ -229,6 +230,7 @@ Create (no id; needs project + title) or update (with id; only given fields chan
 | `title` | string | no |  |
 | `body` | string | no | Markdown; replaces the whole text. |
 | `tags` | string[] | no | Replaces the whole set. |
+| `supersededBy` | string,null | no | Id of the newer memory (same project) replacing this one; null clears. |
 | `expectedUpdatedAt` | string | no |  |
 
 **Returns:** The saved memory (same shape as `get_memory`).

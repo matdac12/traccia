@@ -1,6 +1,7 @@
 import { ServiceError } from "@traccia/shared";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { documents, memories } from "../db/schema.js";
 import {
   DEFAULT_LIMIT,
   decodeCursor,
@@ -66,6 +67,24 @@ export function issueMatchesCondition(q: string) {
   const match = buildMatchExpression(q);
   if (!match) return sql`0`;
   return sql`issues.id IN (SELECT issue_id FROM search_index WHERE search_index MATCH ${match})`;
+}
+
+/**
+ * SQL condition: the memory is in the index for `q` (same matching rules as
+ * `issueMatchesCondition`). Deleted memories are not indexed, so callers that
+ * list deleted rows need a non-FTS fallback.
+ */
+export function memoryMatchesCondition(q: string) {
+  const match = buildMatchExpression(q);
+  if (!match) return sql`0`;
+  return sql`${memories.id} IN (SELECT ref_id FROM search_index WHERE kind = 'memory' AND search_index MATCH ${match})`;
+}
+
+/** Like `memoryMatchesCondition`, over document filename + description. */
+export function documentMatchesCondition(q: string) {
+  const match = buildMatchExpression(q);
+  if (!match) return sql`0`;
+  return sql`${documents.id} IN (SELECT ref_id FROM search_index WHERE kind = 'document' AND search_index MATCH ${match})`;
 }
 
 // Title hits weigh 10x body hits; the three UNINDEXED columns come first.
