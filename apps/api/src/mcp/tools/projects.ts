@@ -115,14 +115,22 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
             "name is required to create a project",
           );
         }
-        const sameKey =
+        const live = projects.list();
+        const existing =
           fields.key === undefined
-            ? []
-            : projects.list().filter((p) => p.key === fields.key);
-        const existing = sameKey[0];
+            ? undefined
+            : live.find((p) => p.key === fields.key);
         if (existing) {
-          // A key shared by several projects is ambiguous as a reference.
-          const ref = sameKey.length === 1 ? existing.key : existing.id;
+          // The key works as a reference only if it resolves to this project
+          // alone (an id or a project name equal to it would win first).
+          const keyIsUnique =
+            live.filter(
+              (p) =>
+                p.key === existing.key ||
+                p.id === existing.key ||
+                p.name === existing.key,
+            ).length === 1;
+          const ref = keyIsUnique ? existing.key : existing.id;
           throw new ServiceError(
             "conflict",
             `Project with key '${existing.key}' already exists ('${existing.name}'). Pass id: '${ref}' to update it.`,

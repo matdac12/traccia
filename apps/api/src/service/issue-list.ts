@@ -108,7 +108,9 @@ function resolveMilestoneIds(
         isNull(milestones.deletedAt),
         or(
           eq(milestones.id, ref),
-          sql`lower(${milestones.name}) = ${ref.toLowerCase()}`,
+          eq(milestones.name, ref),
+          // Both sides through SQLite's lower(), which folds ASCII only.
+          sql`lower(${milestones.name}) = lower(${ref})`,
         ),
         projectId ? eq(milestones.projectId, projectId) : undefined,
       ),

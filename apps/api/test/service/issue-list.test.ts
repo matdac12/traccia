@@ -111,6 +111,10 @@ describe("list filters", () => {
     create({ title: "out" });
     expect(ids({ milestone: "alpha" })).toEqual(["in"]);
     expect(ids({ milestone: "ALPHA", project: p1.id })).toEqual(["in"]);
+    // Exact names still match when SQLite's ASCII-only lower() can't fold them.
+    const e = services.milestones.create("you", p1.id, { name: "Été" });
+    create({ title: "summer", milestoneId: e.id });
+    expect(ids({ milestone: "Été" })).toEqual(["summer"]);
   });
 
   it("ANDs filters, ORs statuses, ANDs labels", () => {

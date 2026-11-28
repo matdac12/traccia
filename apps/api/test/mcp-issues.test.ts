@@ -646,6 +646,15 @@ describe("MCP comment tools", () => {
     });
     expect([...bodies(page1), ...bodies(page2)]).toEqual(bodies(desc));
     expect(page2.data).not.toHaveProperty("nextCursor");
+
+    const switched = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "asc",
+      limit: 4,
+      cursor: page1.data.nextCursor,
+    });
+    expect(switched.isError).toBe(true);
+    expect(switched.text).toContain("Invalid cursor");
   });
 
   it("errors on an unknown issue", async () => {

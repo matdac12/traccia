@@ -48,11 +48,16 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
         ]);
         let offset = 0;
         if (cursor) {
-          const payload = decodeCursor(cursor) as { offset?: unknown };
+          const payload = decodeCursor(cursor) as {
+            offset?: unknown;
+            order?: unknown;
+          };
           if (
             typeof payload.offset !== "number" ||
             !Number.isInteger(payload.offset) ||
-            payload.offset < 0
+            payload.offset < 0 ||
+            // Cursors from before `order` existed have none: they are asc.
+            (payload.order ?? "asc") !== (order ?? "asc")
           ) {
             throw new ServiceError("validation_error", "Invalid cursor");
           }
@@ -67,7 +72,12 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
         return toolResult({
           items,
           ...(flat.length > offset + size
-            ? { nextCursor: encodeCursor({ offset: offset + size }) }
+            ? {
+                nextCursor: encodeCursor({
+                  offset: offset + size,
+                  order: order ?? "asc",
+                }),
+              }
             : {}),
         });
       }),

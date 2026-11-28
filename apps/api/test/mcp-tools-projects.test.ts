@@ -125,6 +125,15 @@ describe("project tools", () => {
       key: "BET",
     });
     expect(reused.isError).toBe(false);
+
+    // A project named like the key would win that reference: hint the id.
+    await call(agent, "save_project", { name: "BET" });
+    const shadowed = await call(agent, "save_project", {
+      name: "Beta three",
+      key: "BET",
+    });
+    const shadowHint = shadowed.text.match(/Pass id: '([^']+)'/)?.[1];
+    expect(app.services.projects.get(shadowHint!).name).toBe("Beta again");
   });
 
   it("lists known projects when a reference is unknown", async () => {
