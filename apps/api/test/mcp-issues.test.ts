@@ -346,6 +346,61 @@ describe("MCP issue tools", () => {
     expect(next.data.items).toHaveLength(1);
   });
 
+  it("makes list_issues decision-ready: blockedBy, open, unblockedOnly, order", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    services.milestones.create("you", "ALP", { name: "Sprint One" });
+    await call("save_issue", { title: "blocker", project: "ALP" });
+    await call("save_issue", {
+      title: "blocked",
+      project: "ALP",
+      status: "todo",
+      blockedBy: ["ALP-1"],
+      milestone: "Sprint One",
+    });
+    await call("save_issue", { title: "free", project: "ALP", status: "todo" });
+    await call("save_issue", { title: "shipped", project: "ALP" });
+    await call("save_issue", { id: "ALP-4", status: "Done" });
+
+    const all = await call("list_issues", {
+      project: "ALP",
+      orderBy: "createdAt",
+    });
+    const byId = Object.fromEntries(
+      all.data.items.map((i: { identifier: string }) => [i.identifier, i]),
+    );
+    expect(byId["ALP-2"].blockedBy).toEqual(["ALP-1"]);
+    expect(byId["ALP-3"]).not.toHaveProperty("blockedBy");
+    expect(all.data).not.toHaveProperty("nextCursor");
+
+    const ids = (r: { data: { items: Array<{ identifier: string }> } }) =>
+      r.data.items.map((i) => i.identifier);
+    const ready = await call("list_issues", {
+      project: "ALP",
+      status: "open",
+      unblockedOnly: true,
+      orderBy: "createdAt",
+      order: "asc",
+    });
+    expect(ids(ready)).toEqual(["ALP-1", "ALP-3"]);
+    const newestFirst = await call("list_issues", {
+      status: ["Open"],
+      orderBy: "createdAt",
+      order: "desc",
+    });
+    expect(ids(newestFirst)).toEqual(["ALP-3", "ALP-2", "ALP-1"]);
+    expect(ids(await call("list_issues", { milestone: "sprint one" }))).toEqual(
+      ["ALP-2"],
+    );
+
+    const empty = await call("list_issues", { query: "nothing-matches-this" });
+    expect(empty.data).toEqual({ items: [] });
+
+    const detail = await call("get_issue", { id: "ALP-2" });
+    expect(detail.data).not.toHaveProperty("blockedBy");
+    expect(detail.data.relations.blockedBy).toHaveLength(1);
+  });
+
   it("treats a hostile query string as plain text", async () => {
     const { connect } = await start();
     const call = await connect("agent");
@@ -483,7 +538,7 @@ describe("MCP comment tools", () => {
       "re",
       "second",
     ]);
-    expect(list.data.nextCursor).toBeNull();
+    expect(list.data).not.toHaveProperty("nextCursor");
     const p1 = await agent("list_comments", { issueId: "ALP-1", limit: 2 });
     expect(p1.data.items).toHaveLength(2);
     const p2 = await agent("list_comments", {
@@ -545,6 +600,61 @@ describe("MCP comment tools", () => {
       purge: true,
     });
     expect(purged.isError).toBe(false);
+  });
+
+  it("lists newest threads first with order desc, replies still oldest first", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "t", project: "ALP" });
+    const first = await agent("save_comment", { issueId: "ALP-1", body: "1" });
+    const second = await agent("save_comment", { issueId: "ALP-1", body: "2" });
+    for (const [parent, body] of [
+      [first, "1a"],
+      [second, "2a"],
+      [first, "1b"],
+      [second, "2b"],
+    ] as const) {
+      await agent("save_comment", {
+        issueId: "ALP-1",
+        body,
+        parentId: parent.data.id,
+      });
+    }
+    const bodies = (r: { data: { items: Array<{ body: string }> } }) =>
+      r.data.items.map((c) => c.body);
+
+    const asc = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "asc",
+    });
+    expect(bodies(asc)).toEqual(["1", "1a", "1b", "2", "2a", "2b"]);
+    const desc = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "desc",
+    });
+    expect(bodies(desc)).toEqual(["2", "2a", "2b", "1", "1a", "1b"]);
+    const page1 = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "desc",
+      limit: 4,
+    });
+    const page2 = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "desc",
+      limit: 4,
+      cursor: page1.data.nextCursor,
+    });
+    expect([...bodies(page1), ...bodies(page2)]).toEqual(bodies(desc));
+    expect(page2.data).not.toHaveProperty("nextCursor");
+
+    const switched = await agent("list_comments", {
+      issueId: "ALP-1",
+      order: "asc",
+      limit: 4,
+      cursor: page1.data.nextCursor,
+    });
+    expect(switched.isError).toBe(true);
+    expect(switched.text).toContain("Invalid cursor");
   });
 
   it("errors on an unknown issue", async () => {

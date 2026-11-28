@@ -31,23 +31,33 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
       inputSchema: {
         issueId: z.string().describe("Issue identifier (ABC-123)."),
         includeDeleted: z.boolean().optional(),
+        order: z
+          .enum(["asc", "desc"])
+          .optional()
+          .describe("desc: newest threads first; replies stay oldest first."),
         ...mcpPaginationShape,
       },
     },
-    ({ issueId, includeDeleted, limit, cursor }) =>
+    ({ issueId, includeDeleted, order, limit, cursor }) =>
       runLogged(ctx, "list_comments", () => {
         const threads = services.comments.list(issueId, { includeDeleted });
+        if (order === "desc") threads.reverse();
         const flat = threads.flatMap(({ replies, ...top }) => [
           top,
           ...replies,
         ]);
         let offset = 0;
         if (cursor) {
-          const payload = decodeCursor(cursor) as { offset?: unknown };
+          const payload = decodeCursor(cursor) as {
+            offset?: unknown;
+            order?: unknown;
+          };
           if (
             typeof payload.offset !== "number" ||
             !Number.isInteger(payload.offset) ||
-            payload.offset < 0
+            payload.offset < 0 ||
+            // Cursors from before `order` existed have none: they are asc.
+            (payload.order ?? "asc") !== (order ?? "asc")
           ) {
             throw new ServiceError("validation_error", "Invalid cursor");
           }
@@ -61,10 +71,14 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
           .map((c) => presentComment(c, files.get(c.id) ?? []));
         return toolResult({
           items,
-          nextCursor:
-            flat.length > offset + size
-              ? encodeCursor({ offset: offset + size })
-              : null,
+          ...(flat.length > offset + size
+            ? {
+                nextCursor: encodeCursor({
+                  offset: offset + size,
+                  order: order ?? "asc",
+                }),
+              }
+            : {}),
         });
       }),
   );

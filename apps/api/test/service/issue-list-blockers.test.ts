@@ -3,7 +3,7 @@ import { setupServices } from "./helpers.js";
 import { compactIssues } from "../../src/mcp/tools/present.js";
 
 describe("issue list unresolved blockers", () => {
-  it("keeps the established compact MCP response shape when service rows gain summaries", () => {
+  it("adds only the unresolved blocker identifiers to the compact MCP item", () => {
     const { services, db } = setupServices();
     const project = services.projects.create("you", {
       name: "Work",
@@ -30,6 +30,7 @@ describe("issue list unresolved blockers", () => {
         priority: 0,
         project: "WRK",
         updatedAt: row.updatedAt,
+        blockedBy: ["WRK-1"],
       },
     ]);
   });

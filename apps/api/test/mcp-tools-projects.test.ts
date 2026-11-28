@@ -90,6 +90,52 @@ describe("project tools", () => {
     expect((await call(agent, "save_project", {})).isError).toBe(true);
   });
 
+  it("refuses to create a second live project with an explicit existing key", async () => {
+    const { agent } = await setup();
+    await call(agent, "save_project", { name: "Beta", key: "BET" });
+    const dup = await call(agent, "save_project", {
+      name: "Beta two",
+      key: "BET",
+    });
+    expect(dup.isError).toBe(true);
+    expect(dup.text).toContain(
+      "Project with key 'BET' already exists ('Beta'). Pass id: 'BET' to update it.",
+    );
+    expect(app.services.projects.list().map((p) => p.name)).toEqual(["Beta"]);
+
+    // Omitting the key still shares the default key, as before.
+    await call(agent, "save_project", { name: "Alpha" });
+    const shared = await call(agent, "save_project", { name: "Gamma" });
+    expect(shared.isError).toBe(false);
+    expect(shared.data.key).toBe("MAT");
+    // Several projects share that key, so the hint names an id instead.
+    const ambiguous = await call(agent, "save_project", {
+      name: "Delta",
+      key: "MAT",
+    });
+    expect(ambiguous.isError).toBe(true);
+    const hinted = ambiguous.text.match(/Pass id: '([^']+)'/)?.[1];
+    expect(hinted).not.toBe("MAT");
+    expect(app.services.projects.get(hinted!).key).toBe("MAT");
+
+    // A deleted project no longer holds its key.
+    await call(agent, "delete_project", { project: "BET" });
+    const reused = await call(agent, "save_project", {
+      name: "Beta again",
+      key: "BET",
+    });
+    expect(reused.isError).toBe(false);
+
+    // A project named like the key would win that reference: hint the id.
+    await call(agent, "save_project", { name: "BET" });
+    const shadowed = await call(agent, "save_project", {
+      name: "Beta three",
+      key: "BET",
+    });
+    const shadowHint = shadowed.text.match(/Pass id: '([^']+)'/)?.[1];
+    expect(app.services.projects.get(shadowHint!).name).toBe("Beta again");
+  });
+
   it("lists known projects when a reference is unknown", async () => {
     const { agent } = await setup();
     await call(agent, "save_project", { name: "Alpha", key: "ALP" });
@@ -179,6 +225,13 @@ describe("milestone tools", () => {
     });
     expect(upd.data.name).toBe("M1b");
     expect(upd.data.targetDate).toBeUndefined();
+
+    await call(agent, "save_milestone", {
+      id: m.data.id,
+      description: "Rules: one PR per issue.",
+    });
+    const alpha = await call(agent, "list_milestones", { project: "Alpha" });
+    expect(alpha.data.items[0].description).toBe("Rules: one PR per issue.");
 
     const one = await call(agent, "list_milestones", { project: "Beta" });
     expect(one.data.items.map((i: any) => i.name)).toEqual(["M2", "M3"]);
