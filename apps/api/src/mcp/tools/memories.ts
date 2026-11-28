@@ -3,7 +3,13 @@ import { mcpPaginationShape } from "@traccia/shared";
 import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
 import type { McpContext } from "../server.js";
-import { defineTool, explainPurgeDenied } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
+  defineTool,
+  explainPurgeDenied,
+  READ_ONLY,
+} from "./helpers.js";
 import { compactObject, descriptionSnippet } from "./present.js";
 import { mcpServices } from "./services.js";
 
@@ -34,6 +40,7 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     ctx,
     "list_memories",
     "List a project's memories (titled markdown notes), most recently updated first. Bodies are snippets; use get_memory for the full text.",
+    READ_ONLY,
     {
       project: projectRef,
       query: z.string().optional().describe("Match title or body."),
@@ -59,6 +66,7 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     ctx,
     "get_memory",
     "Get a memory with its full markdown body.",
+    READ_ONLY,
     { id: z.string().min(1).describe("Memory id.") },
     ({ id }) => presentMemory(memories.get(id)),
   );
@@ -68,6 +76,7 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     ctx,
     "save_memory",
     "Create (no id; needs project + title) or update (with id; only given fields change) a memory: a short markdown note plus tags. Body max 64 KiB, up to 20 tags. expectedUpdatedAt fails on concurrent edits.",
+    CREATE_OR_UPDATE,
     {
       id: z.string().optional(),
       project: projectRef.optional(),
@@ -87,6 +96,7 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     ctx,
     "delete_memory",
     PURGE_NOTE,
+    DESTRUCTIVE,
     {
       id: z.string().min(1).describe("Memory id."),
       purge: z.boolean().optional(),

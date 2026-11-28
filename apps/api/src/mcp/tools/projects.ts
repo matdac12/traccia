@@ -10,9 +10,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Project } from "../../service/projects.js";
 import type { McpContext } from "../server.js";
 import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
   defineTool,
   explainPurgeDenied,
   paginate,
+  READ_ONLY,
   resolveProjectRef,
 } from "./helpers.js";
 import { milestoneView } from "./milestones.js";
@@ -40,6 +43,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     ctx,
     "list_projects",
     "List projects with issue counts per status.",
+    READ_ONLY,
     listProjectsToolShape,
     (args) => {
       const query = args.query?.toLowerCase();
@@ -71,6 +75,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     ctx,
     "get_project",
     "Get a project with its description and milestones (with progress).",
+    READ_ONLY,
     getProjectToolShape,
     (args) => {
       const p = resolveProjectRef(projects, args.project);
@@ -98,6 +103,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     ctx,
     "save_project",
     "Create a project (omit id; name required) or update one (with id).",
+    CREATE_OR_UPDATE,
     saveProjectToolShape,
     (args) => {
       const { id, ...fields } = args;
@@ -133,6 +139,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     ctx,
     "delete_project",
     `Soft-delete a project (hides its milestones and issues; restorable via restore). ${PURGE_NOTE}`,
+    DESTRUCTIVE,
     deleteProjectToolShape,
     async (args) => {
       const p = resolveProjectRef(projects, args.project, {

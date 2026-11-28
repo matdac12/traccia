@@ -15,7 +15,12 @@ import {
 } from "../../storage/index.js";
 import { sniffType } from "../../storage/validation.js";
 import { runTool, toolResult } from "../errors.js";
-import { explainPurgeDenied } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
+  explainPurgeDenied,
+  READ_ONLY,
+} from "./helpers.js";
 import type { McpContext } from "../server.js";
 import type { SourceFetcher } from "../ssrf-fetch.js";
 
@@ -100,6 +105,7 @@ export function registerAttachmentTools(
   server.registerTool(
     "create_attachment",
     {
+      annotations: CREATE_OR_UPDATE,
       description:
         "Attach a file (e.g. a screenshot) to an issue or comment. Give exactly one of contentBase64 (max ~5 MB decoded) or sourceUrl (public HTTPS, downloaded by the server). Returns a markdown snippet to paste.",
       inputSchema: {
@@ -192,6 +198,7 @@ export function registerAttachmentTools(
   server.registerTool(
     "get_attachment",
     {
+      annotations: READ_ONLY,
       description:
         "Get an attachment's metadata; images under 2 MB are also returned inline unless includeContent is false.",
       inputSchema: {
@@ -240,6 +247,7 @@ export function registerAttachmentTools(
   server.registerTool(
     "delete_attachment",
     {
+      annotations: DESTRUCTIVE,
       description: `Soft-delete an attachment (restorable). ${PURGE_NOTE}`,
       inputSchema: {
         id: z.string().min(1).describe("Attachment id."),

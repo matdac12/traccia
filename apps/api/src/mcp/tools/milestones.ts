@@ -11,9 +11,12 @@ import type { Milestone } from "../../service/milestones.js";
 import type { Project } from "../../service/projects.js";
 import type { McpContext } from "../server.js";
 import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
   defineTool,
   explainPurgeDenied,
   paginate,
+  READ_ONLY,
   resolveProjectRef,
 } from "./helpers.js";
 import { compactObject } from "./present.js";
@@ -50,6 +53,7 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
     ctx,
     "list_milestones",
     "List milestones (all projects, or one) with progress {done,total}; canceled issues excluded.",
+    READ_ONLY,
     listMilestonesToolShape,
     (args) => {
       const byId = projectsById(args.includeDeleted);
@@ -84,6 +88,7 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
     ctx,
     "save_milestone",
     "Create a milestone (omit id; project and name required) or update one (with id). targetDate is YYYY-MM-DD, null clears.",
+    CREATE_OR_UPDATE,
     saveMilestoneToolShape,
     (args) => {
       const { id, project, ...fields } = args;
@@ -123,6 +128,7 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
     ctx,
     "delete_milestone",
     `Soft-delete a milestone; its issues are kept with milestone cleared (restorable via restore). ${PURGE_NOTE}`,
+    DESTRUCTIVE,
     deleteMilestoneToolShape,
     async (args) => {
       try {

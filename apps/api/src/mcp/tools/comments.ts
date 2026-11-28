@@ -5,7 +5,12 @@ import { canPurge } from "../../auth/permissions.js";
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveIssue } from "../../service/issues.js";
 import { toolError, toolResult } from "../errors.js";
-import { PURGE_DENIED_MESSAGE } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
+  PURGE_DENIED_MESSAGE,
+  READ_ONLY,
+} from "./helpers.js";
 import type { McpContext } from "../server.js";
 import { attachmentsByComment, presentComment } from "./present.js";
 import { runLogged } from "./run.js";
@@ -20,6 +25,7 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "list_comments",
     {
+      annotations: READ_ONLY,
       description:
         "List an issue's comments oldest first, replies right after their parent (parentId set).",
       inputSchema: {
@@ -66,6 +72,7 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "save_comment",
     {
+      annotations: CREATE_OR_UPDATE,
       description:
         "Create (no id; needs issueId) or edit (with id; own comments only) a comment. parentId replies to a top-level comment (one level of threading).",
       inputSchema: {
@@ -107,6 +114,7 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "delete_comment",
     {
+      annotations: DESTRUCTIVE,
       description: `Soft-delete a comment and its replies (restorable via restore). ${PURGE_NOTE}`,
       inputSchema: {
         id: z.string().describe("Comment id."),
