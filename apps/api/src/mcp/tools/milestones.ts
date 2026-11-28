@@ -78,6 +78,7 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
           stats,
           rows.filter((m) => wanted.has(m.id)),
           byId,
+          { withDescription: true },
         ),
       };
     },

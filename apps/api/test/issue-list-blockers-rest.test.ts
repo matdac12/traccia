@@ -143,4 +143,41 @@ describe("issue list blocker response contract", () => {
       t.sqlite.close();
     }
   });
+
+  it("filters the ready queue with status=open and unblockedOnly=true", async () => {
+    const t = setup();
+    try {
+      const create = (title: string, status: string) =>
+        t.services.issues.create("you", {
+          project: t.project.id,
+          title,
+          status: status as never,
+        });
+      const blocker = create("Blocker", "in_progress");
+      const blocked = create("Blocked", "todo");
+      create("Ready", "todo");
+      create("Shipped", "done");
+      t.services.relations.addBlocker("you", blocker.id, blocked.id);
+
+      const titles = async (query: string) =>
+        (
+          (await t.request(`/issues?${query}`)) as {
+            items: Array<{ title: string }>;
+          }
+        ).items
+          .map((i) => i.title)
+          .sort();
+      expect(await titles("status=open&unblockedOnly=true")).toEqual([
+        "Blocker",
+        "Ready",
+      ]);
+      expect(await titles("status=open&unblockedOnly=false")).toEqual([
+        "Blocked",
+        "Blocker",
+        "Ready",
+      ]);
+    } finally {
+      t.sqlite.close();
+    }
+  });
 });

@@ -31,12 +31,17 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
       inputSchema: {
         issueId: z.string().describe("Issue identifier (ABC-123)."),
         includeDeleted: z.boolean().optional(),
+        order: z
+          .enum(["asc", "desc"])
+          .optional()
+          .describe("desc: newest threads first; replies stay oldest first."),
         ...mcpPaginationShape,
       },
     },
-    ({ issueId, includeDeleted, limit, cursor }) =>
+    ({ issueId, includeDeleted, order, limit, cursor }) =>
       runLogged(ctx, "list_comments", () => {
         const threads = services.comments.list(issueId, { includeDeleted });
+        if (order === "desc") threads.reverse();
         const flat = threads.flatMap(({ replies, ...top }) => [
           top,
           ...replies,
@@ -61,10 +66,9 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
           .map((c) => presentComment(c, files.get(c.id) ?? []));
         return toolResult({
           items,
-          nextCursor:
-            flat.length > offset + size
-              ? encodeCursor({ offset: offset + size })
-              : null,
+          ...(flat.length > offset + size
+            ? { nextCursor: encodeCursor({ offset: offset + size }) }
+            : {}),
         });
       }),
   );

@@ -47,6 +47,72 @@ describe("list filters", () => {
     expect(code(() => ids({ milestone: "Nope" }))).toBe("not_found");
   });
 
+  it('expands the "open" status alias to the four unresolved statuses', () => {
+    const { create, ids } = setup();
+    for (const status of [
+      "backlog",
+      "todo",
+      "in_progress",
+      "in_review",
+      "done",
+      "canceled",
+    ]) {
+      create({ title: status, status });
+    }
+    const open = ["backlog", "in_progress", "in_review", "todo"];
+    expect(ids({ status: "open" as never }).sort()).toEqual(open);
+    expect(ids({ status: ["OPEN"] as never }).sort()).toEqual(open);
+    expect(ids({ status: ["Open", "done", "todo"] as never }).sort()).toEqual(
+      [...open, "done"].sort(),
+    );
+  });
+
+  it('rejects "open" as a real status on create and update', () => {
+    const { create, services } = setup();
+    expect(code(() => create({ status: "open" }))).toBe("validation_error");
+    const issue = create();
+    expect(
+      code(() =>
+        services.issues.update("agent", issue.id, { status: "open" as never }),
+      ),
+    ).toBe("validation_error");
+  });
+
+  it("unblockedOnly drops issues with a live, unresolved blocker", async () => {
+    const { create, ids, services } = setup();
+    const blocked = create({ title: "blocked", status: "todo" });
+    const freed = create({ title: "freed", status: "todo" });
+    const ghost = create({ title: "ghost", status: "todo" });
+    create({ title: "free", status: "todo" });
+    const openBlocker = create({ title: "open blocker", status: "done" });
+    services.issues.update("agent", openBlocker.id, { status: "in_review" });
+    const doneBlocker = create({ title: "done blocker", status: "done" });
+    const deletedBlocker = create({ title: "deleted blocker" });
+    services.relations.addBlocker("you", openBlocker.id, blocked.id);
+    services.relations.addBlocker("you", doneBlocker.id, freed.id);
+    services.relations.addBlocker("you", deletedBlocker.id, ghost.id);
+    await services.trash.delete("you", "issue", deletedBlocker.id);
+
+    expect(ids({ unblockedOnly: true, status: ["todo"] }).sort()).toEqual([
+      "free",
+      "freed",
+      "ghost",
+    ]);
+    expect(
+      ids({ unblockedOnly: true, status: "open" as never }).sort(),
+    ).toEqual(["free", "freed", "ghost", "open blocker"]);
+    expect(ids({ status: ["todo"] })).toHaveLength(4);
+  });
+
+  it("matches milestone names case-insensitively", () => {
+    const { create, ids, services, p1 } = setup();
+    const m = services.milestones.create("you", p1.id, { name: "Alpha" });
+    create({ title: "in", milestoneId: m.id });
+    create({ title: "out" });
+    expect(ids({ milestone: "alpha" })).toEqual(["in"]);
+    expect(ids({ milestone: "ALPHA", project: p1.id })).toEqual(["in"]);
+  });
+
   it("ANDs filters, ORs statuses, ANDs labels", () => {
     const { create, ids, services } = setup();
     services.labels.create({ name: "x" });

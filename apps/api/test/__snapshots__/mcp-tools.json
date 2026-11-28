@@ -427,6 +427,14 @@
         "includeDeleted": {
           "type": "boolean"
         },
+        "order": {
+          "description": "desc: newest threads first; replies stay oldest first.",
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -533,7 +541,7 @@
           "type": "string"
         },
         "status": {
-          "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok).",
+          "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). \"open\" = all four unresolved.",
           "anyOf": [
             {
               "type": "string"
@@ -613,6 +621,18 @@
             "sortOrder",
             "title"
           ]
+        },
+        "order": {
+          "description": "Default desc.",
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "unblockedOnly": {
+          "description": "Only issues with no unresolved blocker.",
+          "type": "boolean"
         },
         "limit": {
           "type": "integer",

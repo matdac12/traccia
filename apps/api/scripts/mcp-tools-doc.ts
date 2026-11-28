@@ -10,7 +10,7 @@ import { createTestDb } from "../test/helpers/test-db.js";
 export const RETURNS: Record<string, string> = {
   whoami: "`{ actor, tokenName }`",
   list_issues:
-    "`{ items, nextCursor? }`. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`. Empty fields are omitted.",
+    "`{ items, nextCursor? }`. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted.",
   get_issue:
     "A compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`.",
   save_issue:
@@ -18,7 +18,7 @@ export const RETURNS: Record<string, string> = {
   delete_issue:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   list_comments:
-    "`{ items, nextCursor }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`.",
+    "`{ items, nextCursor? }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`.",
   save_comment: "The saved comment (same shape as in `list_comments`).",
   delete_comment:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
@@ -36,9 +36,8 @@ export const RETURNS: Record<string, string> = {
   delete_project:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   list_milestones:
-    "`{ items }`. Each milestone: `id`, `project` (name), `name`, `targetDate`, `progress` (`{ done, total }`), `deleted`.",
-  save_milestone:
-    "The saved milestone (as in `list_milestones`, with `description`).",
+    "`{ items, nextCursor? }`. Each milestone: `id`, `project` (name), `name`, `description`, `targetDate`, `progress` (`{ done, total }`), `deleted`.",
+  save_milestone: "The saved milestone (as in `list_milestones`).",
   delete_milestone:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   list_issue_labels:

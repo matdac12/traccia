@@ -95,8 +95,14 @@ export function loadRefs(db: Db, rows: Issue[]) {
 
 type Refs = ReturnType<typeof loadRefs>;
 
-/** The compact list-item shape from spec A.3. */
-export function compactIssue(issue: Issue, refs: Refs) {
+/**
+ * The compact list-item shape from spec A.3. List rows carrying
+ * `unresolvedBlockers` also get `blockedBy` (their identifiers).
+ */
+export function compactIssue(
+  issue: Issue & { unresolvedBlockers?: Array<{ identifier: string }> },
+  refs: Refs,
+) {
   return compactObject({
     identifier: issue.identifier,
     title: issue.title,
@@ -113,10 +119,14 @@ export function compactIssue(issue: Issue, refs: Refs) {
     updatedAt: issue.updatedAt,
     descriptionSnippet: descriptionSnippet(issue.description),
     deleted: issue.deletedAt ? true : undefined,
+    blockedBy: issue.unresolvedBlockers?.map((b) => b.identifier),
   });
 }
 
-export function compactIssues(db: Db, rows: Issue[]) {
+export function compactIssues(
+  db: Db,
+  rows: Array<Parameters<typeof compactIssue>[0]>,
+) {
   const refs = loadRefs(db, rows);
   return rows.map((r) => compactIssue(r, refs));
 }

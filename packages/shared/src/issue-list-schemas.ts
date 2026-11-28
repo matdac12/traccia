@@ -20,11 +20,37 @@ const repeatable = <T extends z.ZodType>(item: T) =>
     z.array(item),
   );
 
+/** List-filter alias for every unresolved status; never a real status. */
+export const OPEN_ISSUE_STATUSES = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+] as const;
+
+const isOpenAlias = (v: unknown) =>
+  typeof v === "string" && v.trim().toLowerCase() === "open";
+
+/** Repeatable statuses with `"open"` (any case) expanded, deduplicated. */
+const statusFilterSchema = z
+  .preprocess(
+    (v) =>
+      v === undefined
+        ? v
+        : ([] as unknown[])
+            .concat(v)
+            .flatMap((s) => (isOpenAlias(s) ? [...OPEN_ISSUE_STATUSES] : [s])),
+    z.array(issueStatusSchema),
+  )
+  .transform((statuses) => [...new Set(statuses)]);
+
 export const listIssuesInputSchema = z.object({
   /** Project id, name or key (see `resolveProject`). */
   project: z.string().min(1).optional(),
-  /** Repeatable; values are OR-ed. */
-  status: repeatable(issueStatusSchema).optional(),
+  /** Repeatable; values are OR-ed. `"open"` means every unresolved status. */
+  status: statusFilterSchema.optional(),
+  /** Only issues without a live, unresolved blocker. */
+  unblockedOnly: z.boolean().optional(),
   assignee: z.enum([...ACTORS, "none"]).optional(),
   /** Repeatable label names; the issue must have ALL of them. */
   label: repeatable(z.string().trim().min(1)).optional(),

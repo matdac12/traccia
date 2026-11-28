@@ -52,7 +52,7 @@ const WHOAMI = "whoami";
  * PR that adds tools or text (TRC-123 cut it from 15454; TRC-129 added the nine memory/document tools, 11964 -> 16814;
  * TRC-197 added explicit annotations on every tool, 16814 -> 19959).
  */
-const SIZE_BASELINE_BYTES = 19959;
+const SIZE_BASELINE_BYTES = 20279;
 const MAX_TOOLS_LIST_BYTES = Math.ceil(SIZE_BASELINE_BYTES * 1.03);
 
 let server: ReturnType<typeof serve> | undefined;

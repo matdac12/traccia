@@ -17,11 +17,13 @@ import {
   inArray,
   isNull,
   lt,
+  notExists,
   notInArray,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   issueLabels,
   issueRelations,
@@ -104,7 +106,10 @@ function resolveMilestoneIds(
     .where(
       and(
         isNull(milestones.deletedAt),
-        or(eq(milestones.id, ref), eq(milestones.name, ref)),
+        or(
+          eq(milestones.id, ref),
+          sql`lower(${milestones.name}) = ${ref.toLowerCase()}`,
+        ),
         projectId ? eq(milestones.projectId, projectId) : undefined,
       ),
     )
@@ -113,6 +118,22 @@ function resolveMilestoneIds(
     throw new ServiceError("not_found", `Milestone "${ref}" not found`);
   }
   return rows.map((r) => r.id);
+}
+
+/** Rows of a live, unresolved blocker of the outer `issues` row (for `unblockedOnly`). */
+function unresolvedBlockerOf(db: DbHandle) {
+  const blocker = alias(issues, "blocker");
+  return db
+    .select({ one: sql`1` })
+    .from(issueRelations)
+    .innerJoin(blocker, eq(blocker.id, issueRelations.blockerId))
+    .where(
+      and(
+        eq(issueRelations.blockedId, issues.id),
+        isNull(blocker.deletedAt),
+        notInArray(blocker.status, [...RESOLVED_ISSUE_STATUSES]),
+      ),
+    );
 }
 
 /**
@@ -148,6 +169,7 @@ export function buildIssueListQuery(db: DbHandle, input: ListIssuesInput) {
     f.createdBy ? eq(issues.createdBy, f.createdBy) : undefined,
     f.updatedAfter ? gt(issues.updatedAt, f.updatedAfter) : undefined,
     f.q?.trim() ? issueMatchesCondition(f.q) : undefined,
+    f.unblockedOnly ? notExists(unresolvedBlockerOf(db)) : undefined,
   ];
   for (const name of new Set((f.label ?? []).map((n) => n.toLowerCase()))) {
     conditions.push(
@@ -288,7 +310,7 @@ export function createIssueListService(ctx: ServiceContext) {
       } = {},
     ): { groups: IssueGroup[]; syncToken: string } {
       const { cursors = {}, status, ...filters } = input;
-      const picked = ([] as unknown[]).concat(status ?? []) as IssueStatus[];
+      const picked = parseInput(listIssuesInputSchema, { status }).status ?? [];
       const wanted = picked.length ? new Set(picked) : null;
       const syncToken = latestChange() ?? EPOCH;
       const pages = ISSUE_STATUSES.filter((s) => !wanted || wanted.has(s)).map(

@@ -114,7 +114,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Full-text search (titles, descriptions, comments)."),
         project: z.string().optional().describe("Project key, name or id."),
-        status: oneOrMany(status).optional().describe(STATUS_HELP),
+        status: oneOrMany(status)
+          .optional()
+          .describe(`${STATUS_HELP} "open" = all four unresolved.`),
         assignee: z.enum(["agent", "you", "none"]).optional(),
         label: oneOrMany(z.string())
           .optional()
@@ -132,6 +134,11 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .enum(["updatedAt", "createdAt", "priority", "sortOrder", "title"])
           .optional()
           .describe("Default updatedAt."),
+        order: z.enum(["asc", "desc"]).optional().describe("Default desc."),
+        unblockedOnly: z
+          .boolean()
+          .optional()
+          .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
       },
     },
@@ -148,7 +155,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
         });
         return toolResult({
           items: compactIssues(db, page.items),
-          nextCursor: page.nextCursor,
+          ...compactObject({ nextCursor: page.nextCursor }),
         });
       }),
   );

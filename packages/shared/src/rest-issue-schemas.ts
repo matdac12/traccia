@@ -16,6 +16,7 @@ export const limitText = z.coerce.number().int().min(1);
 /** `GET /v1/issues`: the service list filters, with numbers/booleans as text. */
 export const listIssuesQuerySchema = listIssuesInputSchema.extend({
   includeDeleted: boolText.optional(),
+  unblockedOnly: boolText.optional(),
   limit: limitText.optional(),
 });
 

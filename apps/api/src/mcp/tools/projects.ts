@@ -115,6 +115,19 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
             "name is required to create a project",
           );
         }
+        const sameKey =
+          fields.key === undefined
+            ? []
+            : projects.list().filter((p) => p.key === fields.key);
+        const existing = sameKey[0];
+        if (existing) {
+          // A key shared by several projects is ambiguous as a reference.
+          const ref = sameKey.length === 1 ? existing.key : existing.id;
+          throw new ServiceError(
+            "conflict",
+            `Project with key '${existing.key}' already exists ('${existing.name}'). Pass id: '${ref}' to update it.`,
+          );
+        }
         saved = projects.create(ctx.actor, { ...fields, name: fields.name });
       } else {
         const current = resolveProjectRef(projects, id);

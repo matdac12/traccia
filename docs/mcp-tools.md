@@ -55,7 +55,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | --- | --- | --- | --- |
 | `query` | string | no | Full-text search (titles, descriptions, comments). |
 | `project` | string | no | Project key, name or id. |
-| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). |
+| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). "open" = all four unresolved. |
 | `assignee` | `agent` \| `you` \| `none` | no |  |
 | `label` | string \| string[] | no | Label name(s); all required. |
 | `milestone` | string | no | Milestone name or id. |
@@ -65,10 +65,12 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `updatedAfter` | string | no | ISO 8601 timestamp or duration like -P1D. |
 | `includeDeleted` | boolean | no |  |
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
+| `order` | `asc` \| `desc` | no | Default desc. |
+| `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`. Empty fields are omitted.
+**Returns:** `{ items, nextCursor? }`. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted.
 
 ## get_issue
 
@@ -124,10 +126,11 @@ List an issue's comments oldest first, replies right after their parent (parentI
 | --- | --- | --- | --- |
 | `issueId` | string | yes | Issue identifier (ABC-123). |
 | `includeDeleted` | boolean | no |  |
+| `order` | `asc` \| `desc` | no | desc: newest threads first; replies stay oldest first. |
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`.
 
 ## save_comment
 
@@ -366,7 +369,7 @@ List milestones (all projects, or one) with progress {done,total}; canceled issu
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items }`. Each milestone: `id`, `project` (name), `name`, `targetDate`, `progress` (`{ done, total }`), `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each milestone: `id`, `project` (name), `name`, `description`, `targetDate`, `progress` (`{ done, total }`), `deleted`.
 
 ## save_milestone
 
@@ -380,7 +383,7 @@ Create a milestone (omit id; project and name required) or update one (with id).
 | `description` | string | no |  |
 | `targetDate` | string \| null | no | YYYY-MM-DD; null clears. |
 
-**Returns:** The saved milestone (as in `list_milestones`, with `description`).
+**Returns:** The saved milestone (as in `list_milestones`).
 
 ## delete_milestone
 
