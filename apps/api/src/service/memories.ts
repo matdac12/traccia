@@ -1,5 +1,5 @@
 import { type Actor, ServiceError } from "@traccia/shared";
-import { and, eq, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { memories, projects } from "../db/schema.js";
 import { newId } from "../ids.js";
@@ -64,8 +64,8 @@ export type SaveMemoryInput = z.input<typeof saveMemoryInputSchema>;
 export const listMemoriesInputSchema = z.object({
   /**
    * Full-text match on title or body (FTS5 words, any order, last word a
-   * prefix). Deleted memories (`includeDeleted`) are not in the search index,
-   * so they match by substring instead.
+   * prefix). With `includeDeleted` it is a substring match instead, since
+   * deleted memories are not in the search index.
    */
   query: z.string().trim().min(1).optional(),
   /** Every listed tag must be on the memory (AND). */
@@ -256,21 +256,13 @@ export function createMemoriesService(ctx: ServiceContext) {
           ? sql`(${memories.supersededBy} IS NULL OR NOT EXISTS (SELECT 1 FROM memories r WHERE r.id = ${memories.supersededBy} AND r.deleted_at IS NULL))`
           : undefined,
       ];
-      if (q.query) {
-        const fts = memoryMatchesCondition(q.query);
+      if (q.query)
         conditions.push(
-          // Deleted memories are not indexed: they match by substring instead.
+          // Deleted memories are not indexed: includeDeleted keeps the substring match.
           q.includeDeleted
-            ? or(
-                and(isNull(memories.deletedAt), fts),
-                and(
-                  isNotNull(memories.deletedAt),
-                  containsEither(memories.title, memories.body, q.query),
-                ),
-              )
-            : fts,
+            ? containsEither(memories.title, memories.body, q.query)
+            : memoryMatchesCondition(q.query),
         );
-      }
       for (const tag of new Set(q.tags ?? [])) {
         conditions.push(
           sql`EXISTS (SELECT 1 FROM json_each(${memories.tags}) WHERE value = ${tag})`,

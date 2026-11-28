@@ -181,11 +181,11 @@ describe("memories: list", () => {
     expect(titles("%")).toEqual([]);
   });
 
-  it("with includeDeleted, deleted memories (not indexed) match by substring; live ones still by FTS", () => {
+  it("with includeDeleted, query falls back to a substring match for every row (deleted ones are not indexed)", () => {
     const { services, save, project } = setup();
     const gone = save("Deploy old");
     save("Deploy new");
-    save("Redeploy notes");
+    save("Redeploy old");
     services.memories.delete("you", gone.id);
     const titles = (query: string, includeDeleted: boolean) =>
       services.memories
@@ -193,8 +193,12 @@ describe("memories: list", () => {
         .items.map((m) => m.title)
         .sort();
     expect(titles("deploy", false)).toEqual(["Deploy new"]);
-    expect(titles("deploy", true)).toEqual(["Deploy new", "Deploy old"]);
-    expect(titles("ploy ol", true)).toEqual(["Deploy old"]);
+    expect(titles("deploy", true)).toEqual([
+      "Deploy new",
+      "Deploy old",
+      "Redeploy old",
+    ]);
+    expect(titles("ploy ol", true)).toEqual(["Deploy old", "Redeploy old"]);
   });
 
   it("AND-filters tags", () => {

@@ -165,11 +165,19 @@ describe("memory tools", () => {
       project: "Alpha",
       includeSuperseded: true,
     });
-    expect(all.data.items).toEqual([
-      expect.objectContaining({ title: "Deploy old", project: key }),
+    // Order-independent: both saves can land in the same millisecond.
+    const byTitle = [...all.data.items].sort((a: any, b: any) =>
+      a.title.localeCompare(b.title),
+    );
+    expect(byTitle).toEqual([
       expect.objectContaining({ title: "Deploy fresh", project: key }),
+      expect.objectContaining({
+        title: "Deploy old",
+        project: key,
+        supersededBy: fresh.data.id,
+      }),
     ]);
-    expect(all.data.items[0].supersededBy).toBe(fresh.data.id);
+    expect(byTitle[0]).not.toHaveProperty("supersededBy");
 
     const self = await call(agent, "save_memory", {
       id: old.data.id,
