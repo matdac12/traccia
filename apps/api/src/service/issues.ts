@@ -301,6 +301,18 @@ export function createIssuesService(ctx: ServiceContext) {
           set.sortOrder = patch.sortOrder;
         }
 
+        const bump = (values: Partial<typeof issues.$inferInsert>) =>
+          tx
+            .update(issues)
+            .set({ ...values, updatedAt: now })
+            .where(eq(issues.id, issue.id))
+            .returning()
+            .get();
+        // Fields land first, so labels and the hook see the saved issue: a
+        // project move resolves label names against the target project.
+        const fieldsChanged = Object.keys(set).length > 0;
+        const saved = fieldsChanged ? bump(set) : issue;
+
         // Same transaction: an unknown label name rolls back the whole update.
         let labelsChanged = false;
         if (patch.labels !== undefined) {
@@ -313,14 +325,9 @@ export function createIssuesService(ctx: ServiceContext) {
           labelsChanged = added.length + removed.length > 0;
         }
         const extraChanged =
-          (hook?.(tx, issue, actor) ?? false) || labelsChanged;
-        if (Object.keys(set).length === 0 && !extraChanged) return issue;
-        const updated = tx
-          .update(issues)
-          .set({ ...set, updatedAt: now })
-          .where(eq(issues.id, issue.id))
-          .returning()
-          .get();
+          (hook?.(tx, saved, actor) ?? false) || labelsChanged;
+        if (!fieldsChanged && !extraChanged) return issue;
+        const updated = fieldsChanged ? saved : bump({});
         if (set.title !== undefined || set.description !== undefined) {
           indexIssue(tx, updated);
         }

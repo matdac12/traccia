@@ -918,6 +918,29 @@ describe("save_issue atomic comment and delta edits", () => {
     expect(other.data.relations.blockedBy).toEqual([]);
   });
 
+  it("resolves labels against the target project when the same save moves the issue", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    services.labels.create({ name: "bet-only", project: "BET" });
+    services.labels.create({ name: "bet-too", project: "BET" });
+    await call("save_issue", { title: "a", project: "ALP" });
+    await call("save_issue", { title: "b", project: "ALP" });
+    const delta = await call("save_issue", {
+      id: "ALP-1",
+      project: "BET",
+      addLabels: ["bet-only"],
+    });
+    expect(delta.isError, delta.text).toBe(false);
+    expect(delta.data).toMatchObject({ project: "BET", labels: ["bet-only"] });
+    const replace = await call("save_issue", {
+      id: "ALP-2",
+      project: "BET",
+      labels: ["bet-too"],
+    });
+    expect(replace.isError, replace.text).toBe(false);
+    expect(replace.data).toMatchObject({ project: "BET", labels: ["bet-too"] });
+  });
+
   it("inverts a blocker direction in one call without a false cycle", async () => {
     const { connect } = await start();
     const call = await connect("agent");
