@@ -181,18 +181,20 @@ describe("memories: list", () => {
     expect(titles("%")).toEqual([]);
   });
 
-  it("with includeDeleted, query falls back to a substring match so deleted memories are found", () => {
+  it("with includeDeleted, deleted memories (not indexed) match by substring; live ones still by FTS", () => {
     const { services, save, project } = setup();
     const gone = save("Deploy old");
     save("Deploy new");
+    save("Redeploy notes");
     services.memories.delete("you", gone.id);
-    const titles = (includeDeleted: boolean) =>
+    const titles = (query: string, includeDeleted: boolean) =>
       services.memories
-        .list(project.id, { query: "deploy", includeDeleted })
+        .list(project.id, { query, includeDeleted })
         .items.map((m) => m.title)
         .sort();
-    expect(titles(false)).toEqual(["Deploy new"]);
-    expect(titles(true)).toEqual(["Deploy new", "Deploy old"]);
+    expect(titles("deploy", false)).toEqual(["Deploy new"]);
+    expect(titles("deploy", true)).toEqual(["Deploy new", "Deploy old"]);
+    expect(titles("ploy ol", true)).toEqual(["Deploy old"]);
   });
 
   it("AND-filters tags", () => {
@@ -300,6 +302,41 @@ describe("memories: supersededBy", () => {
     expect(titles({ includeSuperseded: false, query: "deploy" })).toEqual([
       "Deploy fresh",
     ]);
+  });
+
+  it("rejects a cycle (A -> B -> A, or longer) as validation_error", () => {
+    const { services, save } = setup();
+    const a = save("a");
+    const b = save("b", { supersededBy: a.id });
+    const c = save("c", { supersededBy: b.id });
+    expect(
+      code(() =>
+        services.memories.save("agent", { id: a.id, supersededBy: b.id }),
+      ),
+    ).toBe("validation_error");
+    expect(
+      code(() =>
+        services.memories.save("agent", { id: a.id, supersededBy: c.id }),
+      ),
+    ).toBe("validation_error");
+    expect(services.memories.get(a.id).supersededBy).toBeNull();
+  });
+
+  it("a memory whose replacement is in the trash shows again in includeSuperseded=false lists", () => {
+    const { services, save, project } = setup();
+    const fresh = save("fresh");
+    const old = save("old", { supersededBy: fresh.id });
+    services.memories.delete("you", fresh.id);
+    const ids = services.memories
+      .list(project.id, { includeSuperseded: false })
+      .items.map((m) => m.id);
+    expect(ids).toEqual([old.id]);
+    services.memories.restore("you", fresh.id);
+    expect(
+      services.memories
+        .list(project.id, { includeSuperseded: false })
+        .items.map((m) => m.id),
+    ).toEqual([fresh.id]);
   });
 
   it("purging the replacement clears the pointer instead of failing on the foreign key", async () => {

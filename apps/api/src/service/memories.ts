@@ -1,5 +1,5 @@
 import { type Actor, ServiceError } from "@traccia/shared";
-import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { memories, projects } from "../db/schema.js";
 import { newId } from "../ids.js";
@@ -64,14 +64,14 @@ export type SaveMemoryInput = z.input<typeof saveMemoryInputSchema>;
 export const listMemoriesInputSchema = z.object({
   /**
    * Full-text match on title or body (FTS5 words, any order, last word a
-   * prefix). With `includeDeleted` it is a substring match instead, since
-   * deleted memories are not in the search index.
+   * prefix). Deleted memories (`includeDeleted`) are not in the search index,
+   * so they match by substring instead.
    */
   query: z.string().trim().min(1).optional(),
   /** Every listed tag must be on the memory (AND). */
   tags: z.array(z.string().trim().min(1)).max(MEMORY_TAGS_MAX).optional(),
   includeDeleted: z.boolean().optional(),
-  /** false hides memories that have a `supersededBy`. Default: shown. */
+  /** false hides memories superseded by a live memory. Default: shown. */
   includeSuperseded: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
   cursor: z.string().min(1).optional(),
@@ -101,8 +101,9 @@ function findMemory(db: DbHandle, id: string): Memory {
 
 /**
  * Validates a `supersededBy` target for a memory of `projectId` (`selfId` is
- * absent on create): not the memory itself, live (`not_found` otherwise) and
- * in the same project. Chains are allowed; only self-reference is refused.
+ * absent on create): not the memory itself, live (`not_found` otherwise), in
+ * the same project, and not leading back to it (a cycle would hide every
+ * memory in it). Chains are allowed.
  */
 function checkSupersededBy(
   db: DbHandle,
@@ -123,6 +124,26 @@ function checkSupersededBy(
       "supersededBy must be a memory of the same project",
       { projectId },
     );
+  }
+  if (!selfId) return;
+  const seen = new Set<string>();
+  for (
+    let next = replacement.supersededBy;
+    next && !seen.has(next);
+    next =
+      db
+        .select({ next: memories.supersededBy })
+        .from(memories)
+        .where(eq(memories.id, next))
+        .get()?.next ?? null
+  ) {
+    if (next === selfId) {
+      throw new ServiceError(
+        "validation_error",
+        "supersededBy would make a cycle: that memory is already superseded (directly or via others) by this one",
+      );
+    }
+    seen.add(next);
   }
 }
 
@@ -230,17 +251,26 @@ export function createMemoriesService(ctx: ServiceContext) {
       const conditions: (SQL | undefined)[] = [
         eq(memories.projectId, project.id),
         q.includeDeleted ? undefined : isNull(memories.deletedAt),
+        // Superseded = replaced by a live memory; a trashed replacement does not hide it.
         q.includeSuperseded === false
-          ? isNull(memories.supersededBy)
+          ? sql`(${memories.supersededBy} IS NULL OR NOT EXISTS (SELECT 1 FROM memories r WHERE r.id = ${memories.supersededBy} AND r.deleted_at IS NULL))`
           : undefined,
       ];
-      if (q.query)
+      if (q.query) {
+        const fts = memoryMatchesCondition(q.query);
         conditions.push(
-          // Deleted memories are not indexed: keep a substring match for them.
+          // Deleted memories are not indexed: they match by substring instead.
           q.includeDeleted
-            ? containsEither(memories.title, memories.body, q.query)
-            : memoryMatchesCondition(q.query),
+            ? or(
+                and(isNull(memories.deletedAt), fts),
+                and(
+                  isNotNull(memories.deletedAt),
+                  containsEither(memories.title, memories.body, q.query),
+                ),
+              )
+            : fts,
         );
+      }
       for (const tag of new Set(q.tags ?? [])) {
         conditions.push(
           sql`EXISTS (SELECT 1 FROM json_each(${memories.tags}) WHERE value = ${tag})`,
