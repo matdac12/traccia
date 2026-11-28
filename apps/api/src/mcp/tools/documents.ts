@@ -14,7 +14,14 @@ import {
   markdownFor,
   readAll,
 } from "./attachments.js";
-import { defineTool, explainPurgeDenied } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
+  defineTool,
+  explainPurgeDenied,
+  IDEMPOTENT_WRITE,
+  READ_ONLY,
+} from "./helpers.js";
 import { compactObject } from "./present.js";
 
 /** Types `get_document` returns as text (ADR 0014); everything else is metadata + URL. */
@@ -63,6 +70,7 @@ export function registerDocumentTools(
     ctx,
     "list_documents",
     "List a project's documents (files), most recently updated first. Metadata only; use get_document for content.",
+    READ_ONLY,
     {
       project: projectRef,
       query: z.string().optional().describe("Match filename or description."),
@@ -80,6 +88,7 @@ export function registerDocumentTools(
     ctx,
     "get_document",
     "Get a document's metadata. text/markdown, text/plain and application/json are also returned inline as content; other types only get the url (fetched with the API token).",
+    READ_ONLY,
     { id: z.string().min(1).describe("Document id.") },
     async ({ id }) => {
       const record = documents.getRecord(id);
@@ -101,6 +110,7 @@ export function registerDocumentTools(
     ctx,
     "create_document",
     "Add a file to a project's Files. Give exactly one of content (text), contentBase64 (max ~5 MB decoded) or sourceUrl (public HTTPS, downloaded by the server). Types: text/markdown, text/plain, application/json, PDF, PNG, JPEG, WebP, GIF. Returns a markdown snippet to paste into an issue.",
+    CREATE_OR_UPDATE,
     {
       project: projectRef,
       filename: z.string().min(1),
@@ -155,6 +165,7 @@ export function registerDocumentTools(
     ctx,
     "update_document",
     "Rename and/or re-describe a document (the bytes never change). expectedUpdatedAt fails on concurrent edits.",
+    IDEMPOTENT_WRITE,
     {
       id: z.string().min(1).describe("Document id."),
       filename: z.string().optional(),
@@ -169,6 +180,7 @@ export function registerDocumentTools(
     ctx,
     "delete_document",
     DELETE_NOTE,
+    DESTRUCTIVE,
     {
       id: z.string().min(1).describe("Document id."),
       purge: z.boolean().optional(),

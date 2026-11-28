@@ -19,7 +19,12 @@ import {
 } from "../../service/relations.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
-import { PURGE_DENIED_MESSAGE } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  DESTRUCTIVE,
+  PURGE_DENIED_MESSAGE,
+  READ_ONLY,
+} from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
   attachmentsByComment,
@@ -100,6 +105,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "list_issues",
     {
+      annotations: READ_ONLY,
       description:
         "List issues, newest update first, as compact items (get_issue for full text). Filters AND together; status values OR; a label array needs ALL labels. Page with nextCursor.",
       inputSchema: {
@@ -150,6 +156,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "get_issue",
     {
+      annotations: READ_ONLY,
       description:
         "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log.",
       inputSchema: {
@@ -212,6 +219,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "save_issue",
     {
+      annotations: CREATE_OR_UPDATE,
       description:
         "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; labels must exist (save_issue_label). `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
       inputSchema: {
@@ -448,6 +456,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   server.registerTool(
     "delete_issue",
     {
+      annotations: DESTRUCTIVE,
       description: `Soft-delete an issue with its sub-issues, comments and attachments (restorable via restore). ${PURGE_NOTE}`,
       inputSchema: {
         id: z.string().describe("Issue identifier."),

@@ -6,7 +6,13 @@ import {
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Label } from "../../service/labels.js";
 import type { McpContext } from "../server.js";
-import { defineTool, paginate, resolveProjectRef } from "./helpers.js";
+import {
+  CREATE_OR_UPDATE,
+  defineTool,
+  paginate,
+  READ_ONLY,
+  resolveProjectRef,
+} from "./helpers.js";
 import { compactObject } from "./present.js";
 import { mcpServices } from "./services.js";
 
@@ -27,6 +33,7 @@ export function registerLabelTools(server: McpServer, ctx: McpContext) {
     ctx,
     "list_issue_labels",
     "List global labels, plus a project's labels when project is given. There is no delete tool; labels are removed in the dashboard.",
+    READ_ONLY,
     listIssueLabelsToolShape,
     (args) => {
       const rows = labels.list({
@@ -51,6 +58,7 @@ export function registerLabelTools(server: McpServer, ctx: McpContext) {
     ctx,
     "save_issue_label",
     "Create a label (omit id; name required; no project = global) or update name/color (with id). Names are unique per scope, case-insensitive.",
+    CREATE_OR_UPDATE,
     saveIssueLabelToolShape,
     (args) => {
       const { id, ...fields } = args;

@@ -14,7 +14,7 @@ import {
   readErrorDetail,
   serverTiming,
 } from "./observe.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServer, isMcpProfile, MCP_PROFILES } from "./server.js";
 import { createSourceFetcher, type SourceFetcher } from "./ssrf-fetch.js";
 
 /** Room for the JSON-RPC envelope around a base64 upload. */
@@ -29,6 +29,7 @@ export function mcpBodyLimit(maxMcpUploadBytes: number): number {
  * `POST /mcp`: stateless Streamable HTTP. Every request gets a fresh server
  * and transport, and replies with plain JSON (no SSE). GET and DELETE are
  * 405 because there is no stream to open and no session to end.
+ * `?profile=full|worker|readonly` picks a static tool set (default `full`).
  */
 export function createMcpRoute(
   container: AppContainer,
@@ -95,6 +96,18 @@ export function createMcpRoute(
     }),
     async (c) => {
       c.header("WWW-Authenticate", undefined);
+      const profile = c.req.query("profile") ?? "full";
+      if (!isMcpProfile(profile)) {
+        return c.json(
+          {
+            error: {
+              code: "validation_error",
+              message: `Unknown MCP profile '${profile}'. Valid profiles: ${MCP_PROFILES.join(", ")}.`,
+            },
+          },
+          400,
+        );
+      }
       // Peek at the (already size-limited) body for the method and tool name,
       // then hand the transport the parsed message, or a fresh request with
       // the same bytes when it is not JSON so the transport reports the error.
@@ -117,6 +130,7 @@ export function createMcpRoute(
           tokenName: c.get("tokenName"),
         },
         { attachments },
+        profile,
       );
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

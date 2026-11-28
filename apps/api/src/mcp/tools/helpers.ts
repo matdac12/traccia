@@ -1,5 +1,6 @@
 import { ServiceError } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import type { Project, ProjectsService } from "../../service/projects.js";
@@ -16,15 +17,43 @@ function withItems(data: Record<string, unknown>) {
 }
 
 /**
+ * MCP tool annotations, one preset per row of the agent-first MCP spec
+ * (§2.1). Every Traccia tool stays inside the private tracker, so none is
+ * open-world. Create-capable tools are never idempotent: retrying a create
+ * without an id makes a duplicate.
+ */
+export const READ_ONLY: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+export const CREATE_OR_UPDATE: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+export const IDEMPOTENT_WRITE: ToolAnnotations = {
+  ...CREATE_OR_UPDATE,
+  idempotentHint: true,
+};
+export const DESTRUCTIVE: ToolAnnotations = {
+  ...CREATE_OR_UPDATE,
+  destructiveHint: true,
+};
+
+/**
  * Registers a tool whose handler returns plain data; the wrapper turns it into
  * compact JSON text plus identical `structuredContent` and maps failures to
- * `isError` results.
+ * `isError` results. `annotations` is required so no tool ships without them.
  */
 export function defineTool<S extends z.ZodRawShape>(
   server: McpServer,
   ctx: McpContext,
   name: string,
   description: string,
+  annotations: ToolAnnotations,
   inputSchema: S,
   handler: (
     args: z.infer<z.ZodObject<S>>,
@@ -34,7 +63,11 @@ export function defineTool<S extends z.ZodRawShape>(
     runLogged(ctx, name, async () =>
       toolResult(withItems(await handler(args as never))),
     );
-  server.registerTool(name, { description, inputSchema }, run as never);
+  server.registerTool(
+    name,
+    { description, inputSchema, annotations },
+    run as never,
+  );
 }
 
 /** `{ items, nextCursor }` over an already ordered list, using an offset cursor. */

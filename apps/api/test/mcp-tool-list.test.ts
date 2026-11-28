@@ -49,9 +49,10 @@ const WHOAMI = "whoami";
  * Size of the `tools/list` HTTP response in bytes, paid in every agent's
  * context. Measured by POSTing initialize then tools/list to /mcp. The
  * budget is the measured size plus ~3% margin; raise it deliberately in the
- * PR that adds tools or text (TRC-123 cut it from 15454; TRC-129 added the nine memory/document tools, 11964 -> 16814).
+ * PR that adds tools or text (TRC-123 cut it from 15454; TRC-129 added the nine memory/document tools, 11964 -> 16814;
+ * TRC-197 added explicit annotations on every tool, 16814 -> 19959).
  */
-const SIZE_BASELINE_BYTES = 16814;
+const SIZE_BASELINE_BYTES = 19959;
 const MAX_TOOLS_LIST_BYTES = Math.ceil(SIZE_BASELINE_BYTES * 1.03);
 
 let server: ReturnType<typeof serve> | undefined;
