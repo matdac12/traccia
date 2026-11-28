@@ -278,6 +278,13 @@ export const memories = sqliteTable(
     deletedAt: text("deleted_at"),
     deletedBatch: text("deleted_batch"),
     deletedBy: text("deleted_by").$type<Actor>(),
+    /**
+     * The newer memory (same project) that replaces this one. MCP lists hide
+     * superseded memories by default. Never equal to `id` (service check).
+     */
+    supersededBy: text("superseded_by").references(
+      (): AnySQLiteColumn => memories.id,
+    ),
   },
   (t) => [
     actorCheck("memories_created_by_check", "created_by"),

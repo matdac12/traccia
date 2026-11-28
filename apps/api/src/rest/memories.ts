@@ -14,7 +14,13 @@ export function mountMemoryRoutes(v1: Hono<AppEnv>, container: AppContainer) {
 
   v1.get("/projects/:idOrKey/memories", (c) => {
     const q = validateQuery(c, listMemoriesQuerySchema);
-    return c.json(memories.list(c.req.param("idOrKey"), q));
+    // The dashboard lists superseded memories too (MCP hides them by default).
+    return c.json(
+      memories.list(c.req.param("idOrKey"), {
+        ...q,
+        includeSuperseded: q.includeSuperseded ?? true,
+      }),
+    );
   });
 
   v1.post("/projects/:idOrKey/memories", async (c) => {

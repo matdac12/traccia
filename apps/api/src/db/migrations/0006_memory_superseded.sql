@@ -1,0 +1,1 @@
+ALTER TABLE `memories` ADD `superseded_by` text REFERENCES memories(id);

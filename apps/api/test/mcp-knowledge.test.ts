@@ -131,6 +131,73 @@ describe("memory tools", () => {
       (await call(agent, "restore", { type: "memory", id: m.data.id })).isError,
     ).toBe(true);
   });
+
+  it("supersedes: list_memories hides superseded ones unless includeSuperseded; results carry project key and supersededBy", async () => {
+    const { agent } = await setup();
+    const key = app.services.projects.get("Alpha").key;
+    const old = await call(agent, "save_memory", {
+      project: "Alpha",
+      title: "Deploy old",
+    });
+    expect(old.data.project).toBe(key);
+    expect(old.data.projectId).toBeTruthy();
+    expect(old.data).not.toHaveProperty("supersededBy");
+    const fresh = await call(agent, "save_memory", {
+      project: "Alpha",
+      title: "Deploy fresh",
+    });
+    const sup = await call(agent, "save_memory", {
+      id: old.data.id,
+      supersededBy: fresh.data.id,
+    });
+    expect(sup.data.supersededBy).toBe(fresh.data.id);
+    expect(
+      (await call(agent, "get_memory", { id: old.data.id })).data,
+    ).toMatchObject({ project: key, supersededBy: fresh.data.id });
+
+    const titles = async (extra: Record<string, unknown> = {}) =>
+      (
+        await call(agent, "list_memories", { project: "Alpha", ...extra })
+      ).data.items.map((m: any) => m.title);
+    expect(await titles()).toEqual(["Deploy fresh"]);
+    expect(await titles({ query: "deploy" })).toEqual(["Deploy fresh"]);
+    const all = await call(agent, "list_memories", {
+      project: "Alpha",
+      includeSuperseded: true,
+    });
+    // Order-independent: both saves can land in the same millisecond.
+    const byTitle = [...all.data.items].sort((a: any, b: any) =>
+      a.title.localeCompare(b.title),
+    );
+    expect(byTitle).toEqual([
+      expect.objectContaining({ title: "Deploy fresh", project: key }),
+      expect.objectContaining({
+        title: "Deploy old",
+        project: key,
+        supersededBy: fresh.data.id,
+      }),
+    ]);
+    expect(byTitle[0]).not.toHaveProperty("supersededBy");
+
+    const self = await call(agent, "save_memory", {
+      id: old.data.id,
+      supersededBy: old.data.id,
+    });
+    expect(self.isError).toBe(true);
+    const cross = await call(agent, "save_memory", {
+      project: "Beta",
+      title: "B",
+      supersededBy: fresh.data.id,
+    });
+    expect(cross.isError).toBe(true);
+
+    const cleared = await call(agent, "save_memory", {
+      id: old.data.id,
+      supersededBy: null,
+    });
+    expect(cleared.data).not.toHaveProperty("supersededBy");
+    expect(await titles()).toHaveLength(2);
+  });
 });
 
 describe("document tools", () => {

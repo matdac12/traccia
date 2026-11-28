@@ -43,6 +43,13 @@
       "when": 1792264359455,
       "tag": "0005_todos",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795907904090,
+      "tag": "0006_memory_superseded",
+      "breakpoints": true
     }
   ]
 }

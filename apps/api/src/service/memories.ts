@@ -13,6 +13,7 @@ import {
   type ServiceContext,
 } from "./context.js";
 import { resolveProject } from "./projects.js";
+import { memoryMatchesCondition } from "./search.js";
 import { indexMemory } from "./search-index.js";
 import {
   createTrashService,
@@ -54,16 +55,24 @@ export const saveMemoryInputSchema = z.object({
   title: titleSchema.optional(),
   body: bodySchema.optional(),
   tags: tagsSchema.optional(),
+  /** The live memory of the same project that replaces this one; null clears it. */
+  supersededBy: z.string().min(1).nullable().optional(),
   expectedUpdatedAt: z.string().min(1).optional(),
 });
 export type SaveMemoryInput = z.input<typeof saveMemoryInputSchema>;
 
 export const listMemoriesInputSchema = z.object({
-  /** Substring of title or body (case-insensitive for ASCII). */
+  /**
+   * Full-text match on title or body (FTS5 words, any order, last word a
+   * prefix). With `includeDeleted` it is a substring match instead, since
+   * deleted memories are not in the search index.
+   */
   query: z.string().trim().min(1).optional(),
   /** Every listed tag must be on the memory (AND). */
   tags: z.array(z.string().trim().min(1)).max(MEMORY_TAGS_MAX).optional(),
   includeDeleted: z.boolean().optional(),
+  /** false hides memories superseded by a live memory. Default: shown. */
+  includeSuperseded: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
   cursor: z.string().min(1).optional(),
 });
@@ -90,6 +99,54 @@ function findMemory(db: DbHandle, id: string): Memory {
   return toMemory(row);
 }
 
+/**
+ * Validates a `supersededBy` target for a memory of `projectId` (`selfId` is
+ * absent on create): not the memory itself, live (`not_found` otherwise), in
+ * the same project, and not leading back to it (a cycle would hide every
+ * memory in it). Chains are allowed.
+ */
+function checkSupersededBy(
+  db: DbHandle,
+  projectId: string,
+  selfId: string | undefined,
+  target: string,
+): void {
+  if (target === selfId) {
+    throw new ServiceError(
+      "validation_error",
+      "A memory cannot supersede itself",
+    );
+  }
+  const replacement = findMemory(db, target);
+  if (replacement.projectId !== projectId) {
+    throw new ServiceError(
+      "validation_error",
+      "supersededBy must be a memory of the same project",
+      { projectId },
+    );
+  }
+  if (!selfId) return;
+  const seen = new Set<string>();
+  for (
+    let next = replacement.supersededBy;
+    next && !seen.has(next);
+    next =
+      db
+        .select({ next: memories.supersededBy })
+        .from(memories)
+        .where(eq(memories.id, next))
+        .get()?.next ?? null
+  ) {
+    if (next === selfId) {
+      throw new ServiceError(
+        "validation_error",
+        "supersededBy would make a cycle: that memory is already superseded (directly or via others) by this one",
+      );
+    }
+    seen.add(next);
+  }
+}
+
 export function createMemoriesService(ctx: ServiceContext) {
   const trash = createTrashService(ctx);
 
@@ -111,6 +168,8 @@ export function createMemoriesService(ctx: ServiceContext) {
             );
           }
           const project = resolveProject(tx, data.project);
+          if (data.supersededBy)
+            checkSupersededBy(tx, project.id, undefined, data.supersededBy);
           const row = tx
             .insert(memories)
             .values({
@@ -119,6 +178,7 @@ export function createMemoriesService(ctx: ServiceContext) {
               title: data.title,
               body: data.body ?? "",
               tags: JSON.stringify(data.tags ?? []),
+              supersededBy: data.supersededBy ?? null,
               createdBy: actor,
               createdAt: now,
               updatedAt: now,
@@ -150,10 +210,13 @@ export function createMemoriesService(ctx: ServiceContext) {
             { currentUpdatedAt: memory.updatedAt },
           );
         }
+        if (data.supersededBy)
+          checkSupersededBy(tx, memory.projectId, memory.id, data.supersededBy);
         const patch = definedOnly({
           title: data.title,
           body: data.body,
           tags: data.tags && JSON.stringify(data.tags),
+          supersededBy: data.supersededBy,
         });
         if (Object.keys(patch).length === 0) {
           throw new ServiceError("validation_error", "No fields to update");
@@ -188,9 +251,18 @@ export function createMemoriesService(ctx: ServiceContext) {
       const conditions: (SQL | undefined)[] = [
         eq(memories.projectId, project.id),
         q.includeDeleted ? undefined : isNull(memories.deletedAt),
+        // Superseded = replaced by a live memory; a trashed replacement does not hide it.
+        q.includeSuperseded === false
+          ? sql`(${memories.supersededBy} IS NULL OR NOT EXISTS (SELECT 1 FROM memories r WHERE r.id = ${memories.supersededBy} AND r.deleted_at IS NULL))`
+          : undefined,
       ];
       if (q.query)
-        conditions.push(containsEither(memories.title, memories.body, q.query));
+        conditions.push(
+          // Deleted memories are not indexed: includeDeleted keeps the substring match.
+          q.includeDeleted
+            ? containsEither(memories.title, memories.body, q.query)
+            : memoryMatchesCondition(q.query),
+        );
       for (const tag of new Set(q.tags ?? [])) {
         conditions.push(
           sql`EXISTS (SELECT 1 FROM json_each(${memories.tags}) WHERE value = ${tag})`,

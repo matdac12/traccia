@@ -655,7 +655,7 @@
   },
   {
     "name": "list_memories",
-    "description": "List a project's memories (titled markdown notes), most recently updated first. Bodies are snippets; use get_memory for the full text.",
+    "description": "List a project's memories (titled markdown notes), most recently updated first. Superseded ones are hidden unless includeSuperseded. Bodies are snippets; use get_memory for the full text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -665,7 +665,7 @@
           "description": "Project key, name or id."
         },
         "query": {
-          "description": "Match title or body.",
+          "description": "Words in title or body (any order; last word a prefix).",
           "type": "string"
         },
         "tags": {
@@ -676,6 +676,9 @@
           }
         },
         "includeDeleted": {
+          "type": "boolean"
+        },
+        "includeSuperseded": {
           "type": "boolean"
         },
         "limit": {
@@ -1022,6 +1025,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "supersededBy": {
+          "description": "Id of the newer memory (same project) replacing this one; null clears.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "expectedUpdatedAt": {
           "type": "string"

@@ -1,7 +1,12 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { comments, issues } from "../../src/db/schema.js";
+import { comments, documents, issues, memories } from "../../src/db/schema.js";
 import {
+  documentMatchesCondition,
+  memoryMatchesCondition,
+} from "../../src/service/search.js";
+import {
+  indexDocument,
   indexIssue,
   rebuildSearchIndex,
   reindexIssues,
@@ -305,5 +310,48 @@ describe("rebuildSearchIndex: knowledge rows", () => {
       { kind: "document", ref_id: "d1" },
       { kind: "memory", ref_id: keep.id },
     ]);
+  });
+});
+
+describe("memoryMatchesCondition / documentMatchesCondition", () => {
+  it("match only their own kind, by FTS5 words (any order, last word a prefix)", () => {
+    const { services, db, project, mk } = setup();
+    const m = services.memories.save("you", {
+      project: project.id,
+      title: "Deploy notes",
+      body: "run the migration first",
+    });
+    services.memories.save("you", { project: project.id, title: "Other" });
+    mk("Deploy notes", "run the migration first");
+    db.run(
+      sql`INSERT INTO documents (id, project_id, filename, mime_type, size_bytes, storage_key, sha256, description, created_by, created_at, updated_at)
+          VALUES ('d1', ${project.id}, 'deploy-plan.md', 'text/markdown', 1, 'k', 'h', 'migration runbook', 'you', 't', 't')`,
+    );
+    indexDocument(db, {
+      id: "d1",
+      filename: "deploy-plan.md",
+      description: "migration runbook",
+    });
+    const memoryIds = (q: string) =>
+      db
+        .select({ id: memories.id })
+        .from(memories)
+        .where(memoryMatchesCondition(q))
+        .all()
+        .map((r) => r.id);
+    const documentIds = (q: string) =>
+      db
+        .select({ id: documents.id })
+        .from(documents)
+        .where(documentMatchesCondition(q))
+        .all()
+        .map((r) => r.id);
+    expect(memoryIds("migration deploy")).toEqual([m.id]);
+    expect(memoryIds("migr")).toEqual([m.id]);
+    expect(memoryIds('" OR *')).toEqual([]);
+    expect(memoryIds("runbook")).toEqual([]);
+    expect(documentIds("runbook deploy")).toEqual(["d1"]);
+    expect(documentIds("notes")).toEqual([]);
+    expect(documentIds("(")).toEqual([]);
   });
 });
