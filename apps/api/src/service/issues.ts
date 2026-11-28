@@ -120,14 +120,20 @@ export function statusTimestamps(
 
 /**
  * Hook run inside the update transaction after the field changes, so other
- * services (labels, TRC-21) can attach/detach in the same commit. Return
- * true if it changed anything, so the issue's `updated_at` is bumped.
+ * services (labels, relations, comments) can write in the same commit. Return
+ * true if it changed anything, so the issue's `updated_at` is bumped. `create`
+ * runs it right after inserting the issue; there the return value is ignored.
  */
 export type IssueUpdateHook = (tx: Tx, issue: Issue, actor: Actor) => boolean;
 
 export function createIssuesService(ctx: ServiceContext) {
   return {
-    create(actor: Actor, input: CreateIssueInput): Issue {
+    /** `hook` writes labels, relations or a comment in the same transaction; if it throws, no issue is created. */
+    create(
+      actor: Actor,
+      input: CreateIssueInput,
+      hook?: IssueUpdateHook,
+    ): Issue {
       const data = parseInput(createIssueInputSchema, input);
       return ctx.write((tx) => {
         const project = resolveProject(tx, data.project);
@@ -176,6 +182,7 @@ export function createIssuesService(ctx: ServiceContext) {
           { identifier: issue.identifier },
           now,
         );
+        hook?.(tx, issue, actor);
         return issue;
       });
     },

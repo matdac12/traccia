@@ -665,3 +665,337 @@ describe("MCP comment tools", () => {
     );
   });
 });
+
+/** Every row a save_issue write can touch, to prove a failed save left nothing behind. */
+function snapshot(sqlite: { prepare(sql: string): { all(): unknown[] } }) {
+  const tables = [
+    "issues",
+    "issue_labels",
+    "issue_relations",
+    "issue_related",
+    "comments",
+    "activity",
+    "search_index",
+  ];
+  return Object.fromEntries(
+    tables.map((t) => [
+      t,
+      sqlite
+        .prepare(`SELECT * FROM ${t}`)
+        .all()
+        .map((r) => JSON.stringify(r))
+        .sort(),
+    ]),
+  );
+}
+
+const ids = (rs: Array<{ identifier: string }>) => rs.map((r) => r.identifier);
+
+describe("save_issue atomic comment and delta edits", () => {
+  it("creates an issue with a comment in one write and returns commentId", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    const res = await call("save_issue", {
+      title: "With note",
+      project: "ALP",
+      addLabels: ["bug"],
+      comment: "  Picked this up.  ",
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.labels).toEqual(["bug"]);
+    expect(res.data.commentId).toEqual(expect.any(String));
+    const got = services.issues.get("ALP-1", ["comments", "activity"]);
+    expect(got.comments).toHaveLength(1);
+    expect(got.comments[0]).toMatchObject({
+      id: res.data.commentId,
+      body: "Picked this up.",
+      actor: "agent",
+    });
+    expect(got.activity.map((a) => a.type)).toEqual([
+      "issue_created",
+      "label_added",
+      "comment_added",
+    ]);
+    // The comment is searchable straight away (same transaction as the index).
+    const found = await call("list_issues", { query: "Picked" });
+    expect(ids(found.data.items)).toEqual(["ALP-1"]);
+  });
+
+  it("creates nothing when a label, relation or comment of a create fails", async () => {
+    const { connect, sqlite } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "A", project: "ALP" });
+    const before = snapshot(sqlite);
+
+    const badLabel = await call("save_issue", {
+      title: "x",
+      project: "ALP",
+      addLabels: ["bugg"],
+      comment: "note",
+    });
+    expect(badLabel.isError).toBe(true);
+    expect(badLabel.text).toContain("Unknown label 'bugg'");
+    expect(badLabel.text).toContain("Existing labels: bug, feature");
+
+    const badRelation = await call("save_issue", {
+      title: "x",
+      project: "ALP",
+      labels: ["bug"],
+      addBlockedBy: ["ALP-99"],
+      comment: "note",
+    });
+    expect(badRelation.isError).toBe(true);
+    expect(badRelation.text).toContain("not found");
+
+    const blankComment = await call("save_issue", {
+      title: "x",
+      project: "ALP",
+      comment: "   ",
+    });
+    expect(blankComment.isError).toBe(true);
+
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
+  it("commits status and comment together on update and returns commentId", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    const created = await call("save_issue", { title: "t", project: "ALP" });
+    await new Promise((r) => setTimeout(r, 5));
+    const res = await call("save_issue", {
+      id: "ALP-1",
+      status: "In Review",
+      comment: "Ready for review.",
+      expectedUpdatedAt: created.data.updatedAt,
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.status).toBe("in_review");
+    const got = services.issues.get("ALP-1", ["comments", "activity"]);
+    expect(got.comments.map((c) => [c.id, c.body])).toEqual([
+      [res.data.commentId, "Ready for review."],
+    ]);
+    expect(got.activity.map((a) => a.type)).toEqual([
+      "issue_created",
+      "status_changed",
+      "comment_added",
+    ]);
+  });
+
+  it("accepts a comment-only update and bumps updatedAt", async () => {
+    const { connect } = await start();
+    const call = await connect("agent");
+    const created = await call("save_issue", { title: "t", project: "ALP" });
+    await new Promise((r) => setTimeout(r, 5));
+    const res = await call("save_issue", {
+      id: "ALP-1",
+      comment: "Just a note.",
+      expectedUpdatedAt: created.data.updatedAt,
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.commentId).toEqual(expect.any(String));
+    expect(res.data.updatedAt > created.data.updatedAt).toBe(true);
+    // The old timestamp is now stale.
+    const stale = await call("save_issue", {
+      id: "ALP-1",
+      comment: "Again.",
+      expectedUpdatedAt: created.data.updatedAt,
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.text).toContain("modified since");
+  });
+
+  it("rolls back fields, labels, relations, comment and activity on a failed update", async () => {
+    const { connect, sqlite } = await start();
+    const call = await connect("agent");
+    for (const t of ["A", "B", "C"]) {
+      await call("save_issue", { title: t, project: "ALP" });
+    }
+    await call("save_issue", { id: "ALP-2", blockedBy: ["ALP-1"] });
+    await call("save_issue", { id: "ALP-3", blockedBy: ["ALP-2"] });
+    await call("save_issue", { id: "ALP-1", labels: ["feature"] });
+    const current = (await call("get_issue", { id: "ALP-1" })).data.updatedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    const before = snapshot(sqlite);
+    const change = {
+      id: "ALP-1",
+      title: "Renamed",
+      status: "Done",
+      comment: "Should never land.",
+    };
+
+    const badLabel = await call("save_issue", {
+      ...change,
+      removeLabels: ["feature"],
+      addLabels: ["bug", "bugg"],
+      addRelated: ["ALP-2"],
+    });
+    expect(badLabel.isError).toBe(true);
+    expect(badLabel.text).toContain("Unknown label 'bugg'");
+    expect(snapshot(sqlite)).toEqual(before);
+
+    const cycle = await call("save_issue", {
+      ...change,
+      addLabels: ["bug"],
+      addRelated: ["ALP-2"],
+      addBlockedBy: ["ALP-3"],
+    });
+    expect(cycle.isError).toBe(true);
+    expect(cycle.text).toContain("ALP-3 -> ALP-1 -> ALP-2 -> ALP-3");
+    expect(snapshot(sqlite)).toEqual(before);
+
+    await call("save_issue", { id: "ALP-3", title: "C2" });
+    const afterEdit = snapshot(sqlite);
+    const stale = await call("save_issue", {
+      ...change,
+      addLabels: ["bug"],
+      addRelated: ["ALP-2"],
+      expectedUpdatedAt: "2000-01-01T00:00:00.000Z",
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.text).toContain("modified since");
+    expect(snapshot(sqlite)).toEqual(afterEdit);
+
+    // The same save with the current timestamp goes through.
+    const ok = await call("save_issue", {
+      ...change,
+      addLabels: ["bug"],
+      expectedUpdatedAt: current,
+    });
+    expect(ok.isError).toBe(false);
+  });
+
+  it("adds and removes labels in one call without touching others", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    services.labels.create({ name: "needs-triage" });
+    services.labels.create({ name: "in-review" });
+    await call("save_issue", {
+      title: "t",
+      project: "ALP",
+      labels: ["bug", "needs-triage"],
+    });
+    const res = await call("save_issue", {
+      id: "ALP-1",
+      addLabels: ["in-review"],
+      removeLabels: ["needs-triage"],
+    });
+    expect(res.isError).toBe(false);
+    expect([...res.data.labels].sort()).toEqual(["bug", "in-review"]);
+    // Labels alone return no relations block.
+    expect(res.data.relations).toBeUndefined();
+    const again = await call("save_issue", {
+      id: "ALP-1",
+      addLabels: ["bug"],
+      removeLabels: ["feature"],
+    });
+    expect([...again.data.labels].sort()).toEqual(["bug", "in-review"]);
+  });
+
+  it("adds and removes blockers and related links as deltas", async () => {
+    const { connect } = await start();
+    const call = await connect("agent");
+    for (const t of ["a", "b", "c", "d", "e"]) {
+      await call("save_issue", { title: t, project: "ALP" });
+    }
+    await call("save_issue", {
+      id: "ALP-1",
+      blockedBy: ["ALP-2"],
+      blocks: ["ALP-3"],
+      related: ["ALP-4"],
+    });
+    const res = await call("save_issue", {
+      id: "ALP-1",
+      addBlockedBy: ["ALP-5"],
+      removeBlocks: ["ALP-3"],
+      addRelated: ["ALP-5"],
+      removeRelated: ["ALP-4"],
+    });
+    expect(res.isError).toBe(false);
+    expect(ids(res.data.relations.blockedBy)).toEqual(["ALP-2", "ALP-5"]);
+    expect(res.data.relations.blocks).toEqual([]);
+    expect(ids(res.data.relations.related)).toEqual(["ALP-5"]);
+    const other = await call("get_issue", { id: "ALP-3" });
+    expect(other.data.relations.blockedBy).toEqual([]);
+  });
+
+  it("inverts a blocker direction in one call without a false cycle", async () => {
+    const { connect } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "a", project: "ALP" });
+    await call("save_issue", { title: "b", project: "ALP", blocks: ["ALP-1"] });
+    // ALP-2 blocks ALP-1; flip it so ALP-1 blocks ALP-2.
+    const flip = await call("save_issue", {
+      id: "ALP-1",
+      addBlocks: ["ALP-2"],
+      removeBlockedBy: ["ALP-2"],
+    });
+    expect(flip.isError).toBe(false);
+    expect(ids(flip.data.relations.blocks)).toEqual(["ALP-2"]);
+    expect(flip.data.relations.blockedBy).toEqual([]);
+    // A replace on one side and a delta on the other also removes first.
+    const back = await call("save_issue", {
+      id: "ALP-1",
+      blockedBy: ["ALP-2"],
+      removeBlocks: ["ALP-2"],
+    });
+    expect(back.isError).toBe(false);
+    expect(ids(back.data.relations.blockedBy)).toEqual(["ALP-2"]);
+    expect(back.data.relations.blocks).toEqual([]);
+  });
+
+  it("rejects mixing replace and delta on one dimension, and remove* on create", async () => {
+    const { connect, sqlite } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "a", project: "ALP" });
+    await call("save_issue", { title: "b", project: "ALP" });
+    const before = snapshot(sqlite);
+    const mixes: Array<Record<string, unknown>> = [
+      { labels: ["bug"], addLabels: ["feature"] },
+      { labels: [], removeLabels: ["bug"] },
+      { blockedBy: ["ALP-2"], removeBlockedBy: ["ALP-2"] },
+      { blocks: [], addBlocks: ["ALP-2"] },
+      { related: ["ALP-2"], addRelated: ["ALP-2"] },
+    ];
+    for (const mix of mixes) {
+      const res = await call("save_issue", { id: "ALP-1", ...mix });
+      expect(res.isError, JSON.stringify(mix)).toBe(true);
+      expect(res.text).toContain("not both");
+    }
+    for (const field of [
+      "removeLabels",
+      "removeBlockedBy",
+      "removeBlocks",
+      "removeRelated",
+    ]) {
+      const res = await call("save_issue", {
+        title: "x",
+        project: "ALP",
+        [field]: ["ALP-1"],
+      });
+      expect(res.isError, field).toBe(true);
+      expect(res.text).toContain("only apply when updating an existing issue");
+    }
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
+  it("treats add* like the replace fields on create", async () => {
+    const { connect } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "a", project: "ALP" });
+    await call("save_issue", { title: "b", project: "ALP" });
+    const res = await call("save_issue", {
+      title: "c",
+      project: "ALP",
+      addLabels: ["feature"],
+      addBlockedBy: ["ALP-1"],
+      addBlocks: ["ALP-2"],
+      addRelated: ["ALP-1"],
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.labels).toEqual(["feature"]);
+    expect(ids(res.data.relations.blockedBy)).toEqual(["ALP-1"]);
+    expect(ids(res.data.relations.blocks)).toEqual(["ALP-2"]);
+    expect(ids(res.data.relations.related)).toEqual(["ALP-1"]);
+    expect(res.data.commentId).toBeUndefined();
+  });
+});

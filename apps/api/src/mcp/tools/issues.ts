@@ -10,12 +10,15 @@ import { z } from "zod";
 import { canPurge } from "../../auth/permissions.js";
 import type { Db } from "../../db/connection.js";
 import { milestones } from "../../db/schema.js";
+import { createCommentTx } from "../../service/comments.js";
 import { type IssueUpdateHook, resolveIssue } from "../../service/issues.js";
+import { attachLabels, detachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
   loadRelations,
-  setBlockersTx,
-  setRelatedTx,
+  patchBlockersTx,
+  patchRelatedTx,
+  type RelationPatch,
 } from "../../service/relations.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
@@ -47,6 +50,7 @@ const priority = z
   .union([z.number().int(), z.string()])
   .describe(PRIORITY_HELP);
 const oneOrMany = <T extends z.ZodType>(t: T) => z.union([t, z.array(t)]);
+const refs = z.array(z.string()).optional();
 
 const INCLUDES = [
   "comments",
@@ -79,6 +83,52 @@ function resolveMilestoneRef(db: Db, projectId: string, ref: string): string {
     );
   }
   return hit.id;
+}
+
+/** Each set `save_issue` edits: its replace field, then its delta pair. */
+const SET_DIMENSIONS = [
+  ["labels", "addLabels", "removeLabels"],
+  ["blockedBy", "addBlockedBy", "removeBlockedBy"],
+  ["blocks", "addBlocks", "removeBlocks"],
+  ["related", "addRelated", "removeRelated"],
+] as const;
+
+type SetEditKey = (typeof SET_DIMENSIONS)[number][number];
+type SetEdits = Partial<Record<SetEditKey, string[]>>;
+
+/** Splits the set fields (replace and delta) from the plain issue fields. */
+function splitEdits<T extends SetEdits>(input: T) {
+  const edits: SetEdits = {};
+  const fields: Record<string, unknown> = { ...input };
+  for (const key of SET_DIMENSIONS.flat()) {
+    if (input[key] !== undefined) edits[key] = input[key];
+    delete fields[key];
+  }
+  return { edits, fields: fields as Omit<T, SetEditKey> };
+}
+
+/** A set is either replaced or edited, never both; removals need an existing issue. */
+function assertEdits(edits: SetEdits, creating: boolean): void {
+  for (const [replace, add, remove] of SET_DIMENSIONS) {
+    if (
+      edits[replace] !== undefined &&
+      (edits[add] !== undefined || edits[remove] !== undefined)
+    ) {
+      throw new ServiceError(
+        "validation_error",
+        `Pass either '${replace}' (replaces the whole set) or '${add}'/'${remove}' (edits it), not both.`,
+      );
+    }
+  }
+  const removals = SET_DIMENSIONS.map(([, , remove]) => remove).filter(
+    (key) => edits[key] !== undefined,
+  );
+  if (creating && removals.length) {
+    throw new ServiceError(
+      "validation_error",
+      `${removals.map((k) => `'${k}'`).join(", ")} only apply when updating an existing issue (pass 'id').`,
+    );
+  }
 }
 
 /** Re-throws a stale-write conflict with the timestamp the caller needs. */
@@ -228,7 +278,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     {
       annotations: CREATE_OR_UPDATE,
       description:
-        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; labels must exist (save_issue_label). `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
+        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
       inputSchema: {
         id: z.string().optional(),
         title: z.string().optional(),
@@ -268,16 +318,34 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .array(z.string())
           .optional()
           .describe("Loosely related issues (symmetric, non-blocking)."),
+        addLabels: refs,
+        removeLabels: refs,
+        addBlockedBy: refs,
+        removeBlockedBy: refs,
+        addBlocks: refs,
+        removeBlocks: refs,
+        addRelated: refs,
+        removeRelated: refs,
+        comment: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional markdown comment added atomically with this save.",
+          ),
         expectedUpdatedAt: z.string().optional(),
       },
     },
     (args) =>
       runLogged(ctx, "save_issue", () => {
-        const { id, milestone, blockedBy, blocks, related, ...fields } = args;
+        const { id, milestone, comment, ...input } = args;
+        const { edits, fields } = splitEdits(input);
+        assertEdits(edits, !id);
         try {
           return id
-            ? updateIssue(id, fields, milestone, blockedBy, blocks, related)
-            : createIssue(fields, milestone, blockedBy, blocks, related);
+            ? updateIssue(id, fields, milestone, edits, comment)
+            : createIssue(fields, milestone, edits, comment);
         } catch (err) {
           return explainConflict(err);
         }
@@ -292,7 +360,6 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     priority?: string | number;
     estimate?: number | null;
     assignee?: "agent" | "you" | null;
-    labels?: string[];
     parentId?: string | null;
     expectedUpdatedAt?: string;
   };
@@ -300,17 +367,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   function createIssue(
     fields: Fields,
     milestone: string | null | undefined,
-    blockedBy: string[] | undefined,
-    blocks: string[] | undefined,
-    related: string[] | undefined,
+    edits: SetEdits,
+    comment: string | undefined,
   ) {
-    const {
-      title,
-      project: projectRef,
-      labels,
-      expectedUpdatedAt,
-      ...rest
-    } = fields;
+    const { title, project: projectRef, expectedUpdatedAt, ...rest } = fields;
     if (!title || !projectRef) {
       return toolError(
         "Creating an issue requires 'title' and 'project' (key, name, or id). To update an existing issue pass its 'id'.",
@@ -321,49 +381,29 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
         "expectedUpdatedAt only applies when updating (with 'id').",
       );
     }
-    // Validate everything that can fail before writing, so a bad label or
-    // relation never leaves a half-created issue behind.
     const project = resolveProject(db, projectRef);
     const milestoneId = milestone
       ? resolveMilestoneRef(db, project.id, milestone)
       : undefined;
-    if (labels?.length) {
-      const known = services.labels.list({ project: project.id });
-      const names = new Set(known.map((l) => l.name.toLowerCase()));
-      const bad = labels.find((l) => !names.has(l.trim().toLowerCase()));
-      if (bad !== undefined) {
-        const existing = [...new Set(known.map((l) => l.name))];
-        throw new ServiceError(
-          "validation_error",
-          `Unknown label '${bad}'. ${
-            existing.length
-              ? `Existing labels: ${existing.join(", ")}.`
-              : "No labels exist yet."
-          } Use save_issue_label to create one.`,
-        );
-      }
-    }
-    for (const ref of [
-      ...(blockedBy ?? []),
-      ...(blocks ?? []),
-      ...(related ?? []),
-    ]) {
-      resolveIssue(db, ref);
-    }
-    const created = services.issues.create(actor, {
-      ...rest,
-      title,
-      project: projectRef,
-      milestoneId,
-    });
-    const hook = relationsHook(blockedBy, blocks, related);
-    if (labels?.length || hook) {
-      // Labels and relations attach in one transaction.
-      services.issues.update(actor, created.identifier, { labels }, hook);
-    }
+    // On a new issue a replace is an add; `assertEdits` ruled out mixing.
+    const adds: SetEdits = {
+      addLabels: edits.labels ?? edits.addLabels,
+      addBlockedBy: edits.blockedBy ?? edits.addBlockedBy,
+      addBlocks: edits.blocks ?? edits.addBlocks,
+      addRelated: edits.related ?? edits.addRelated,
+    };
+    // Issue, labels, relations and comment commit in one transaction: any
+    // failure (unknown label or issue, cycle) leaves no half-created issue.
+    const saved = saveHook(adds, comment);
+    const created = services.issues.create(
+      actor,
+      { ...rest, title, project: projectRef, milestoneId },
+      saved.hook,
+    );
     return presentSaved(
       created.identifier,
-      hasRelations(blockedBy, blocks, related),
+      hasRelations(edits),
+      saved.commentId(),
     );
   }
 
@@ -371,9 +411,8 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     id: string,
     fields: Fields,
     milestone: string | null | undefined,
-    blockedBy: string[] | undefined,
-    blocks: string[] | undefined,
-    related: string[] | undefined,
+    edits: SetEdits,
+    comment: string | undefined,
   ) {
     const issue = resolveIssue(db, id);
     const project = fields.project
@@ -383,64 +422,86 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       milestone === undefined || milestone === null
         ? milestone
         : resolveMilestoneRef(db, project?.id ?? issue.projectId, milestone);
-    const { title, ...rest } = fields;
-    for (const ref of [...(blockedBy ?? []), ...(blocks ?? [])]) {
-      if (resolveIssue(db, ref).id === issue.id) {
-        throw new ServiceError(
-          "validation_error",
-          "An issue cannot block itself",
-        );
-      }
-    }
-    // Fields, labels, relation sets, project move and the optimistic-concurrency
-    // check commit atomically: any failure leaves the issue untouched.
+    // The optimistic-concurrency check runs first; then fields, labels,
+    // relation sets and deltas, project move and the comment commit
+    // atomically: any failure leaves the issue untouched.
+    const { labels, ...deltas } = edits;
+    const saved = saveHook(deltas, comment);
     services.issues.update(
       actor,
       issue.identifier,
-      { ...rest, title, milestoneId },
-      relationsHook(blockedBy, blocks, related),
+      { ...fields, labels, milestoneId },
+      saved.hook,
     );
     return presentSaved(
       issue.identifier,
-      hasRelations(blockedBy, blocks, related),
+      hasRelations(edits),
+      saved.commentId(),
     );
   }
 
-  function hasRelations(
-    blockedBy: string[] | undefined,
-    blocks: string[] | undefined,
-    related: string[] | undefined,
-  ): boolean {
-    return !!(blockedBy || blocks || related);
+  function hasRelations(edits: SetEdits): boolean {
+    return SET_DIMENSIONS.slice(1)
+      .flat()
+      .some((key) => edits[key] !== undefined);
   }
 
-  /** Update hook that syncs blocker and related sets in the update transaction, if given. */
-  function relationsHook(
-    blockedBy: string[] | undefined,
-    blocks: string[] | undefined,
-    related: string[] | undefined,
-  ): IssueUpdateHook | undefined {
-    if (
-      blockedBy === undefined &&
-      blocks === undefined &&
-      related === undefined
-    ) {
-      return undefined;
-    }
-    return (tx, updated, by) => {
+  /**
+   * Hook for the save transaction: label deltas, relation sets and deltas
+   * (removals before additions), then the comment. `labels` (a replace) is
+   * not handled here: `issues.update` applies it itself.
+   */
+  function saveHook(edits: SetEdits, comment: string | undefined) {
+    let commentId: string | undefined;
+    const patch = (
+      set?: string[],
+      add?: string[],
+      remove?: string[],
+    ): RelationPatch | undefined =>
+      set || add || remove ? { set, add, remove } : undefined;
+    const hook: IssueUpdateHook = (tx, issue, by) => {
       let changed = false;
-      if (blockedBy !== undefined || blocks !== undefined) {
+      if (edits.removeLabels?.length) {
         changed =
-          setBlockersTx(tx, by, updated.id, { blockedBy, blocks }) || changed;
+          detachLabels(tx, by, issue.id, edits.removeLabels).length > 0 ||
+          changed;
       }
-      if (related !== undefined) {
-        changed = setRelatedTx(tx, by, updated.id, related) || changed;
+      if (edits.addLabels?.length) {
+        changed =
+          attachLabels(tx, by, issue.id, edits.addLabels).length > 0 || changed;
+      }
+      const blockers = {
+        blockedBy: patch(
+          edits.blockedBy,
+          edits.addBlockedBy,
+          edits.removeBlockedBy,
+        ),
+        blocks: patch(edits.blocks, edits.addBlocks, edits.removeBlocks),
+      };
+      if (blockers.blockedBy || blockers.blocks) {
+        changed = patchBlockersTx(tx, by, issue.id, blockers) || changed;
+      }
+      const related = patch(
+        edits.related,
+        edits.addRelated,
+        edits.removeRelated,
+      );
+      if (related)
+        changed = patchRelatedTx(tx, by, issue.id, related) || changed;
+      if (comment !== undefined) {
+        commentId = createCommentTx(tx, by, issue.id, { body: comment }).id;
+        changed = true;
       }
       return changed;
     };
+    return { hook, commentId: () => commentId };
   }
 
-  function presentSaved(identifier: string, withRelations: boolean) {
+  function presentSaved(
+    identifier: string,
+    withRelations: boolean,
+    commentId?: string,
+  ) {
     const fresh = resolveIssue(db, identifier);
     const relations = withRelations
       ? (() => {
@@ -456,6 +517,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       compactObject({
         ...compactIssue(fresh, loadRefs(db, [fresh])),
         relations,
+        commentId,
       }),
     );
   }
