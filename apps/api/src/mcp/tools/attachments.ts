@@ -32,7 +32,6 @@ export type AttachmentToolDeps = {
   fetchSource: SourceFetcher;
 };
 
-/** Types `get_attachment` and `get_document` return inline as an MCP image block. */
 export const IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",

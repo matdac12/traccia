@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,7 +25,7 @@ afterEach(() => vi.useRealTimers());
 async function setup(
   opts: {
     allowAgentPurge?: boolean;
-    wrapStorage?: (s: AttachmentStorage) => AttachmentStorage;
+    wrapStorage?: (s: AttachmentStorage, dir: string) => AttachmentStorage;
   } = {},
 ) {
   const { wrapStorage = (s) => s, ...rest } = opts;
@@ -36,7 +36,7 @@ async function setup(
   const services = createServices({
     db,
     defaultIssueKey: "MAT",
-    storage: wrapStorage(new LocalDiskStorage(dir)),
+    storage: wrapStorage(new LocalDiskStorage(dir), dir),
     ...rest,
   });
   const project = services.projects.create("you", { name: "P" });
@@ -315,6 +315,59 @@ describe("documents: in-place text content", () => {
     );
   });
 
+  it("keeps an old object an attachment (even deleted) still references", async () => {
+    const { make, services, project, dir } = await setup();
+    const d = await make("a.md", "v1");
+    const oldKey = services.documents.getRecord(d.id).storageKey;
+    const issue = services.issues.create("agent", {
+      project: project.id,
+      title: "T",
+    });
+    // The attachments service records whatever storageKey it is given.
+    const att = services.attachments.create("agent", issue.id, {
+      filename: "a.md",
+      mimeType: "text/markdown",
+      sizeBytes: 2,
+      sha256: d.sha256,
+      storageKey: oldKey,
+    });
+    await services.documents.update(d.id, { content: "v2" });
+    expect(read(dir, oldKey)).toBe("v1");
+
+    services.trash.softDelete("you", "attachment", att.id);
+    await services.documents.update(d.id, { content: "v3" });
+    expect(read(dir, oldKey)).toBe("v1");
+  });
+
+  it("every update stamps a strictly later updatedAt, so a reused token conflicts", async () => {
+    const { make, services } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-10-10T00:00:00.000Z"));
+    const d = await make("a.md", "v1");
+    const first = await services.documents.update(d.id, {
+      content: "v2",
+      expectedUpdatedAt: d.updatedAt,
+    });
+    expect(first.updatedAt).toBe("2026-10-10T00:00:00.001Z");
+    await expect(
+      services.documents.update(d.id, {
+        content: "v3",
+        expectedUpdatedAt: d.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    const meta = await services.documents.update(d.id, {
+      description: "x",
+      expectedUpdatedAt: first.updatedAt,
+    });
+    expect(meta.updatedAt).toBe("2026-10-10T00:00:00.002Z");
+    await expect(
+      services.documents.update(d.id, {
+        description: "y",
+        expectedUpdatedAt: first.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("same content again is a no-op for storage", async () => {
     const { make, services, files, dir } = await setup();
     const d = await make("a.txt", "same", { mimeType: "text/plain" });
@@ -386,6 +439,36 @@ describe("documents: in-place text content", () => {
     expect(Buffer.concat(chunks).toString("utf8")).toBe("v2");
     expect(file.record.sha256).toBe(services.documents.get(d.id).sha256);
     expect(file.size).toBe(2);
+  });
+
+  it("openFile follows an edit that deletes the old object after get() returned", async () => {
+    // Like LocalDiskStorage: get() stats the file and returns a stream that
+    // opens it later; here the edit lands (and deletes it) in between.
+    let raceWith: (() => Promise<unknown>) | undefined;
+    const { make, services } = await setup({
+      wrapStorage: (inner, dir) => ({
+        put: (k, d, m) => inner.put(k, d, m),
+        delete: (k) => inner.delete(k),
+        get: async (k) => {
+          const race = raceWith;
+          raceWith = undefined;
+          if (!race) return inner.get(k);
+          const { stream, size } = await inner.get(k);
+          stream.destroy();
+          await race();
+          return {
+            stream: createReadStream(path.join(dir, ...k.split("/"))),
+            size,
+          };
+        },
+      }),
+    });
+    const d = await make("a.md", "v1");
+    raceWith = () => services.documents.update(d.id, { content: "v2" });
+    const file = await services.documents.openFile(d.id);
+    const chunks: Buffer[] = [];
+    for await (const c of file.stream) chunks.push(c as Buffer);
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("v2");
   });
 
   it("openFile still reports a genuinely missing file", async () => {

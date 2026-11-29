@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import { type Actor, ServiceError } from "@traccia/shared";
 import { and, eq, isNull, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { documents, projects } from "../db/schema.js";
+import { attachments, documents, projects } from "../db/schema.js";
 import { newId } from "../ids.js";
 import type { Page } from "../rest/pagination.js";
 import {
@@ -134,6 +134,51 @@ async function storeBytes(
   }
 }
 
+/**
+ * Strictly later than `previous`, even within one millisecond, so a second
+ * save carrying the old `expectedUpdatedAt` always conflicts.
+ */
+function nextUpdatedAt(previous: string): string {
+  return new Date(
+    Math.max(Date.parse(nowIso()), Date.parse(previous) + 1),
+  ).toISOString();
+}
+
+/** Whether any document or attachment row, live or deleted, uses `key`. */
+function isStorageKeyReferenced(db: DbHandle, key: string): boolean {
+  const byKey = (table: typeof documents | typeof attachments) =>
+    db
+      .select({ id: table.id })
+      .from(table)
+      .where(eq(table.storageKey, key))
+      .get() !== undefined;
+  return byKey(documents) || byKey(attachments);
+}
+
+/**
+ * Waits until a stream that opens its file lazily (`fs.ReadStream`, as
+ * `LocalDiskStorage.get` returns) has a descriptor, so a file deleted after
+ * `get()` checked it shows up here as `StorageNotFoundError` instead of as a
+ * stream error mid-read. Other streams are returned to as they are.
+ */
+async function whenOpen(stream: Readable): Promise<void> {
+  if (!(stream as { pending?: boolean }).pending) return;
+  await new Promise<void>((resolve, reject) => {
+    const onReady = () => {
+      stream.off("error", onError);
+      resolve();
+    };
+    const onError = (err: NodeJS.ErrnoException) => {
+      stream.off("ready", onReady);
+      reject(
+        err.code === "ENOENT" ? new StorageNotFoundError(err.message) : err,
+      );
+    };
+    stream.once("ready", onReady);
+    stream.once("error", onError);
+  });
+}
+
 export function createDocumentsService(ctx: ServiceContext) {
   const trash = createTrashService(ctx);
   const requireStorage = (): AttachmentStorage => {
@@ -236,14 +281,19 @@ export function createDocumentsService(ctx: ServiceContext) {
      */
     async openFile(id: string) {
       const storage = requireStorage();
+      const open = async (record: DocumentRecord) => {
+        const { stream, size } = await storage.get(record.storageKey);
+        await whenOpen(stream);
+        return { record, stream, size };
+      };
       const record = findRecord(ctx.db, id);
       try {
-        return { record, ...(await storage.get(record.storageKey)) };
+        return await open(record);
       } catch (err) {
         if (!(err instanceof StorageNotFoundError)) throw err;
         const fresh = findRecord(ctx.db, id);
         if (fresh.storageKey === record.storageKey) throw err;
-        return { record: fresh, ...(await storage.get(fresh.storageKey)) };
+        return await open(fresh);
       }
     },
 
@@ -252,9 +302,10 @@ export function createDocumentsService(ctx: ServiceContext) {
      * replaces its bytes in place (`content`; ADR 0014 addendum): the id and
      * `/files/doc/<id>` URL stay the same. The new bytes are stored before
      * the row changes; the row update and re-index are one transaction; the
-     * old object is deleted only after commit, and only when no document row
-     * (live or deleted) still points at it. A failed write leaves the old row
-     * and file untouched.
+     * old object is deleted only after commit, and only when no document or
+     * attachment row (live or deleted) still points at it. A failed write
+     * leaves the old row and file untouched. `updatedAt` always advances, so a
+     * reused `expectedUpdatedAt` conflicts even within one millisecond.
      */
     async update(id: string, input: UpdateDocumentInput): Promise<Document> {
       const { expectedUpdatedAt, content, ...raw } = parseInput(
@@ -284,7 +335,7 @@ export function createDocumentsService(ctx: ServiceContext) {
           checkFresh(doc);
           const row = tx
             .update(documents)
-            .set({ ...patch, updatedAt: nowIso() })
+            .set({ ...patch, updatedAt: nextUpdatedAt(doc.updatedAt) })
             .where(eq(documents.id, doc.id))
             .returning()
             .get();
@@ -333,7 +384,7 @@ export function createDocumentsService(ctx: ServiceContext) {
               storageKey: twin?.storageKey ?? key,
               sha256: upload.sha256,
               sizeBytes: upload.sizeBytes,
-              updatedAt: nowIso(),
+              updatedAt: nextUpdatedAt(doc.updatedAt),
             })
             .where(eq(documents.id, doc.id))
             .returning()
@@ -343,11 +394,7 @@ export function createDocumentsService(ctx: ServiceContext) {
           // dedupe onto the object between this check and the delete.
           const stillUsed =
             doc.storageKey === row.storageKey ||
-            tx
-              .select({ id: documents.id })
-              .from(documents)
-              .where(eq(documents.storageKey, doc.storageKey))
-              .get() !== undefined;
+            isStorageKeyReferenced(tx, doc.storageKey);
           return { row, orphan: stillUsed ? null : doc.storageKey };
         });
       } catch (err) {

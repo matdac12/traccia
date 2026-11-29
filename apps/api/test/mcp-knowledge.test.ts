@@ -337,6 +337,12 @@ describe("document tools", () => {
       limit: 1,
     });
     expect(tiny.data).toMatchObject({ content: "😀", nextOffset: 3 });
+    // An offset inside a pair starts at the pair.
+    const inside = await call(agent, "get_document", {
+      id: d.data.id,
+      offset: 2,
+    });
+    expect(inside.data).toMatchObject({ content: "😀b", totalChars: 4 });
   });
 
   it("returns small images inline as an MCP image block", async () => {

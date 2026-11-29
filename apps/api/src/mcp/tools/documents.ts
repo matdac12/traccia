@@ -42,14 +42,23 @@ export const DOCUMENT_CHUNK_CHARS = 24_000;
  * One chunk of `full` starting at `offset` (UTF-16 code units, like
  * `String.length`). A chunk never ends between the halves of a surrogate
  * pair, so following `nextOffset` never splits an emoji: the chunk ends one
- * unit early, or one unit late when the pair is all it holds. Paging fields
- * appear only when they carry information: `totalChars` when the read is
- * partial, plus `truncated` and `nextOffset` while text remains.
+ * unit early, or one unit late when the pair is all it holds; an `offset`
+ * inside a pair starts at the pair. Paging fields appear only when they
+ * carry information: `totalChars` when the read is partial, plus `truncated`
+ * and `nextOffset` while text remains.
  */
-export function textChunk(full: string, offset: number, limit: number) {
+export function textChunk(full: string, from: number, limit: number) {
+  const isHigh = (i: number) => {
+    const c = full.charCodeAt(i);
+    return c >= 0xd800 && c <= 0xdbff;
+  };
+  const isLow = (i: number) => {
+    const c = full.charCodeAt(i);
+    return c >= 0xdc00 && c <= 0xdfff;
+  };
+  const offset = from > 0 && isLow(from) && isHigh(from - 1) ? from - 1 : from;
   let end = Math.min(offset + limit, full.length);
-  const last = full.charCodeAt(end - 1);
-  if (end > offset && end < full.length && last >= 0xd800 && last <= 0xdbff)
+  if (end > offset && end < full.length && isHigh(end - 1))
     end += end - offset > 1 ? -1 : 1;
   const content = full.slice(offset, end);
   const read = Math.min(offset, full.length) + content.length;
