@@ -140,6 +140,18 @@ function resolveLabelNames(
   return [...resolved.values()];
 }
 
+/**
+ * Validates label names for an issue of `projectId` without writing (same
+ * rules and errors as `attachLabels`), e.g. to check a batch up front.
+ */
+export function assertLabelNames(
+  db: DbHandle,
+  projectId: string,
+  names: string[],
+): void {
+  resolveLabelNames(db, projectId, parseInput(labelNamesSchema, names));
+}
+
 function liveIssue(db: DbHandle, issueId: string) {
   const issue = db
     .select()

@@ -382,6 +382,66 @@ describe("batch_create_issues", () => {
     expect(ids(next.data.items)).toEqual(["ALP-4", "ALP-5"]);
   });
 
+  it("resolves non-ref references against the issues that existed before the batch", async () => {
+    const { call, sqlite } = await start();
+    const before = snapshot(sqlite);
+    // ALP-1 does not exist yet; the batch's own first issue would get it.
+    for (const pointer of [
+      { parentId: "ALP-1" },
+      { blockedBy: ["ALP-1"] },
+      { blocks: ["alp-1"] },
+      { related: ["ALP-1"] },
+    ]) {
+      const res = await call("batch_create_issues", {
+        items: [
+          { ref: "a", project: "ALP", title: "A" },
+          { ref: "b", project: "ALP", title: "B", ...pointer },
+        ],
+      });
+      expect(res.isError, JSON.stringify(pointer)).toBe(true);
+      expect(res.text).toContain("items[1] (ref 'b')");
+      expect(res.text).toContain("not found");
+      expect(snapshot(sqlite)).toEqual(before);
+    }
+  });
+
+  it("validates projects and labels of every item before inserting any", async () => {
+    const { call, services } = await start();
+    const l1 = services.issues.create("you", { project: "ALP", title: "L1" });
+    const l2 = services.issues.create("you", {
+      project: "ALP",
+      title: "L2",
+      parentId: l1.id,
+    });
+    const l3 = services.issues.create("you", {
+      project: "ALP",
+      title: "L3",
+      parentId: l2.id,
+    });
+    // items[0] would only fail on insert (too deep); items[1] is invalid up front.
+    const tooDeep = { project: "ALP", title: "L4", parentId: l3.identifier };
+    const badLabel = await call("batch_create_issues", {
+      items: [tooDeep, { project: "ALP", title: "X", labels: ["bugg"] }],
+    });
+    expect(badLabel.text).toContain("items[1]: Unknown label 'bugg'");
+    const badProject = await call("batch_create_issues", {
+      items: [tooDeep, { project: "NOPE", title: "X" }],
+    });
+    expect(badProject.text).toMatch(/^items\[1\]: .*NOPE/);
+  });
+
+  it("caps each item's relation and label lists at 50", async () => {
+    const { call } = await start();
+    const many = Array.from({ length: 51 }, (_, i) => `ALP-${i + 1}`);
+    for (const field of ["labels", "blockedBy", "blocks", "related"]) {
+      const res = await call("batch_create_issues", {
+        items: [{ project: "ALP", title: "X", [field]: many }],
+      });
+      expect(res.isError, field).toBe(true);
+      expect(res.text, field).toContain(field);
+    }
+  });
+
   it("is in the worker profile but not readonly", async () => {
     const worker = await start("?profile=worker");
     const names = (await worker.client.listTools()).tools.map((t) => t.name);
@@ -467,13 +527,14 @@ describe("get_issues", () => {
     expect((await call("get_issues", { ids: [] })).isError).toBe(true);
   });
 
-  it("does not let a wrong-case id that misses hide the same id spelled right", async () => {
+  it("matches ids case-insensitively, first-seen order, no false notFound", async () => {
     const { call, services } = await start();
     const a = services.issues.create("you", { project: "ALP", title: "A" });
+    services.issues.create("you", { project: "ALP", title: "B" });
     const res = await call("get_issues", {
-      ids: [a.id.toLowerCase(), a.id, a.id.toLowerCase()],
+      ids: [a.id.toLowerCase(), "alp-2", a.id, "ALP-2"],
     });
-    expect(ids(res.data.items)).toEqual(["ALP-1"]);
-    expect(res.data.notFound).toEqual([a.id.toLowerCase()]);
+    expect(ids(res.data.items)).toEqual(["ALP-1", "ALP-2"]);
+    expect(res.data.notFound).toBeUndefined();
   });
 });

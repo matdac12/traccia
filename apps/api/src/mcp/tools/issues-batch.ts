@@ -2,8 +2,12 @@ import { type Actor, ServiceError } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { createCommentTx } from "../../service/comments.js";
-import type { Issue, IssueDetail } from "../../service/issues.js";
-import { attachLabels } from "../../service/labels.js";
+import {
+  type Issue,
+  type IssueDetail,
+  resolveIssue,
+} from "../../service/issues.js";
+import { assertLabelNames, attachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
   loadRelations,
@@ -28,7 +32,15 @@ import { mcpServices } from "./services.js";
 export const MAX_BATCH_CREATE = 25;
 export const MAX_BATCH_GET = 20;
 
-const issueRefs = z.array(z.string()).optional();
+/** Per item, for each of labels, blockedBy, blocks and related. */
+export const MAX_ITEM_REFS = 50;
+
+const issueRefs = z.array(z.string()).max(MAX_ITEM_REFS).optional();
+
+/** Drops repeated entries (first wins), keeping undefined as undefined. */
+function unique(values: string[] | undefined): string[] | undefined {
+  return values && [...new Set(values)];
+}
 
 const batchItem = z
   .object({
@@ -137,66 +149,91 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
             );
           }
         };
-        // Milestone names resolve per project, before any write (as in save_issue).
-        const milestoneIds = items.map((item, i) =>
-          at(i, () =>
-            item.milestone
-              ? resolveMilestoneRef(
-                  db,
-                  resolveProject(db, item.project).id,
-                  item.milestone,
-                )
-              : undefined,
-          ),
-        );
         const order = parentOrder(items, byRef);
+        const batchIndex = (ref: string) => byRef.get(ref.trim());
 
         // One transaction: any failure leaves no issue, label, relation,
         // comment, activity or search row, and uses up no identifier.
         const { made, commentIds } = services.issues.createMany(
           actor,
           (tx, create) => {
+            // Everything is resolved before the first insert, so a non-ref
+            // reference only ever sees issues that existed before the batch
+            // (never an identifier the batch itself is about to allocate).
+            const existing = new Map<string, string>();
+            const plans = items.map((item, i) =>
+              at(i, () => {
+                const project = resolveProject(tx, item.project);
+                const labels = unique(item.labels);
+                if (labels?.length) assertLabelNames(tx, project.id, labels);
+                const pointers = {
+                  blockedBy: unique(item.blockedBy),
+                  blocks: unique(item.blocks),
+                  related: unique(item.related),
+                };
+                for (const ref of [
+                  ...(item.parentId === undefined ? [] : [item.parentId]),
+                  ...Object.values(pointers).flatMap((refs) => refs ?? []),
+                ]) {
+                  if (batchIndex(ref) === undefined && !existing.has(ref)) {
+                    existing.set(ref, resolveIssue(tx, ref).id);
+                  }
+                }
+                return {
+                  projectId: project.id,
+                  milestoneId: item.milestone
+                    ? resolveMilestoneRef(tx, project.id, item.milestone)
+                    : undefined,
+                  labels,
+                  ...pointers,
+                };
+              }),
+            );
+
             const made: Issue[] = [];
             const commentIds: Array<string | undefined> = [];
-            /** A batch ref becomes its new issue's id; anything else is an existing issue. */
-            const resolve = (ref: string) => {
-              const j = byRef.get(ref.trim());
-              const issue = j === undefined ? undefined : made[j];
-              return issue ? issue.id : ref;
+            /** A batch ref becomes its new issue's id; anything else was resolved above. */
+            const resolve = (ref: string): string => {
+              const j = batchIndex(ref);
+              return j === undefined
+                ? (existing.get(ref) as string)
+                : (made[j] as Issue).id;
             };
             for (const i of order) {
               const item = items[i] as BatchItem;
+              const plan = plans[i] as (typeof plans)[number];
               made[i] = at(i, () =>
                 create({
-                  project: item.project,
+                  project: plan.projectId,
                   title: item.title,
                   description: item.description,
                   status: item.status,
                   priority: item.priority,
                   estimate: item.estimate,
                   assignee: item.assignee,
-                  milestoneId: milestoneIds[i],
+                  milestoneId: plan.milestoneId,
                   parentId: item.parentId && resolve(item.parentId),
                 }),
               );
             }
             items.forEach((item, i) => {
+              const plan = plans[i] as (typeof plans)[number];
               at(i, () => {
                 const id = (made[i] as Issue).id;
-                if (item.labels?.length) {
-                  attachLabels(tx, actor, id, item.labels);
+                if (plan.labels?.length) {
+                  attachLabels(tx, actor, id, plan.labels);
                 }
-                if (item.blockedBy || item.blocks) {
+                if (plan.blockedBy || plan.blocks) {
                   patchBlockersTx(tx, actor, id, {
-                    blockedBy: item.blockedBy && {
-                      add: item.blockedBy.map(resolve),
+                    blockedBy: plan.blockedBy && {
+                      add: plan.blockedBy.map(resolve),
                     },
-                    blocks: item.blocks && { add: item.blocks.map(resolve) },
+                    blocks: plan.blocks && { add: plan.blocks.map(resolve) },
                   });
                 }
-                if (item.related) {
+                if (plan.related) {
                   patchRelatedTx(tx, actor, id, {
-                    add: item.related.map(resolve),
+                    add: plan.related.map(resolve),
                   });
                 }
                 if (item.comment !== undefined) {
@@ -250,28 +287,32 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
     },
     ({ ids, include = ["relations", "children"] }) =>
       runLogged(ctx, "get_issues", () => {
-        // Keys are case-insensitive, but ULIDs only match as stored, so a
-        // miss does not mark its key seen: the right spelling may follow.
-        const foundKeys = new Set<string>();
-        const missedKeys = new Set<string>();
+        /** The issue, or undefined if `ref` names no live issue. */
+        const find = (ref: string): IssueDetail | undefined => {
+          try {
+            return services.issues.get(ref, include);
+          } catch (err) {
+            if (err instanceof ServiceError && err.code === "not_found") {
+              return undefined;
+            }
+            throw err;
+          }
+        };
+        const seenKeys = new Set<string>();
         const seenIds = new Set<string>();
         const found: IssueDetail[] = [];
         const notFound: string[] = [];
         for (const ref of ids) {
+          // Case-insensitive: identifiers are, and stored ULIDs are upper
+          // case, so a lower-case ULID is retried upper-cased.
           const key = ref.toUpperCase();
-          if (foundKeys.has(key)) continue;
-          let issue: IssueDetail;
-          try {
-            issue = services.issues.get(ref, include);
-          } catch (err) {
-            if (err instanceof ServiceError && err.code === "not_found") {
-              if (!missedKeys.has(key)) notFound.push(ref);
-              missedKeys.add(key);
-              continue;
-            }
-            throw err;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          const issue = find(ref) ?? (key === ref ? undefined : find(key));
+          if (!issue) {
+            notFound.push(ref);
+            continue;
           }
-          foundKeys.add(key);
           // An identifier and the ULID of the same issue count once.
           if (seenIds.has(issue.id)) continue;
           seenIds.add(issue.id);

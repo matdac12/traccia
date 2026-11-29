@@ -10,6 +10,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { canPurge } from "../../auth/permissions.js";
 import type { Db } from "../../db/connection.js";
+import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
 import { createCommentTx } from "../../service/comments.js";
 import {
@@ -67,7 +68,7 @@ export const INCLUDES = [
 
 /** Milestone by name or id inside one project; the error lists what exists. */
 export function resolveMilestoneRef(
-  db: Db,
+  db: DbHandle,
   projectId: string,
   ref: string,
 ): string {
