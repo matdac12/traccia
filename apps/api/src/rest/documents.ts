@@ -144,7 +144,7 @@ export function mountDocumentRoutes(
   v1.patch("/documents/:id", async (c) => {
     const input = await validateBody(c, updateDocumentBodySchema);
     input.expectedUpdatedAt ??= ifMatch(c);
-    return c.json(withUrl(documents.update(c.req.param("id"), input)));
+    return c.json(withUrl(await documents.update(c.req.param("id"), input)));
   });
 
   v1.delete("/documents/:id", async (c) => {

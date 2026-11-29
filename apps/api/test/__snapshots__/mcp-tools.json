@@ -305,7 +305,7 @@
   },
   {
     "name": "get_document",
-    "description": "Get a document's metadata. text/markdown, text/plain and application/json are also returned inline as content; other types only get the url (fetched with the API token).",
+    "description": "Get a document's metadata. Text types also return content, chunked by offset/limit (truncated + nextOffset while more remains); images under 2 MB an image block; other types only the url (fetched with the API token).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -313,6 +313,22 @@
           "type": "string",
           "minLength": 1,
           "description": "Document id."
+        },
+        "offset": {
+          "description": "Character offset for text content (default 0).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "description": "Max characters of text content to return (default 24000).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "includeContent": {
+          "description": "Return text/image content inline (default true).",
+          "type": "boolean"
         }
       },
       "required": [
@@ -469,7 +485,7 @@
           "description": "Project key, name or id."
         },
         "query": {
-          "description": "Match filename or description.",
+          "description": "Words in filename or description (any order).",
           "type": "string"
         },
         "includeDeleted": {
@@ -1184,7 +1200,7 @@
   },
   {
     "name": "update_document",
-    "description": "Rename and/or re-describe a document (the bytes never change). expectedUpdatedAt fails on concurrent edits.",
+    "description": "Rename, re-describe and/or replace a text document's content in place (id and url stay the same; binary files never change). expectedUpdatedAt fails on concurrent edits.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1198,6 +1214,10 @@
         },
         "description": {
           "description": "Max 2000 chars.",
+          "type": "string"
+        },
+        "content": {
+          "description": "Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable.",
           "type": "string"
         },
         "expectedUpdatedAt": {

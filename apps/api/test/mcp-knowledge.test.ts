@@ -235,6 +235,171 @@ describe("document tools", () => {
     ).toEqual([]);
   });
 
+  it("lists with FTS (any word order) and carries the project key", async () => {
+    const { agent } = await setup();
+    const d = await call(agent, "create_document", {
+      project: "Beta",
+      filename: "plan.md",
+      description: "quarterly finance numbers",
+      content: "x",
+    });
+    const list = await call(agent, "list_documents", {
+      project: "BET",
+      query: "numbers quarterly",
+    });
+    expect(list.data.items.map((i: { id: string }) => i.id)).toEqual([
+      d.data.id,
+    ]);
+    expect(list.data.items[0]).toMatchObject({ project: "BET" });
+    expect(d.data.project).toBe("BET");
+    const got = await call(agent, "get_document", { id: d.data.id });
+    expect(got.data.project).toBe("BET");
+  });
+
+  it("reads large text in chunks with offset/limit and can skip content", async () => {
+    const { agent } = await setup();
+    const text = "abcdefghij".repeat(3000); // 30,000 chars
+    const d = await call(agent, "create_document", {
+      project: "Alpha",
+      filename: "big.txt",
+      content: text,
+    });
+    const first = await call(agent, "get_document", { id: d.data.id });
+    expect(first.data.content).toBe(text.slice(0, 24000));
+    expect(first.data).toMatchObject({
+      truncated: true,
+      totalChars: 30000,
+      nextOffset: 24000,
+    });
+    const rest = await call(agent, "get_document", {
+      id: d.data.id,
+      offset: first.data.nextOffset,
+    });
+    expect(rest.data.content).toBe(text.slice(24000));
+    expect(rest.data.totalChars).toBe(30000);
+    expect(rest.data.truncated).toBeUndefined();
+    expect(rest.data.nextOffset).toBeUndefined();
+
+    const small = await call(agent, "get_document", {
+      id: d.data.id,
+      offset: 10,
+      limit: 5,
+    });
+    expect(small.data).toMatchObject({
+      content: "abcde",
+      truncated: true,
+      nextOffset: 15,
+    });
+    const meta = await call(agent, "get_document", {
+      id: d.data.id,
+      includeContent: false,
+    });
+    expect(meta.data.content).toBeUndefined();
+    expect(meta.data.totalChars).toBeUndefined();
+    expect(meta.data.filename).toBe("big.txt");
+
+    const whole = await call(agent, "get_document", {
+      id: (
+        await call(agent, "create_document", {
+          project: "Alpha",
+          filename: "s.txt",
+          content: "short",
+        })
+      ).data.id,
+    });
+    expect(whole.data.content).toBe("short");
+    expect(whole.data.totalChars).toBeUndefined();
+    expect(whole.data.truncated).toBeUndefined();
+  });
+
+  it("never splits an emoji between two chunks", async () => {
+    const { agent } = await setup();
+    const d = await call(agent, "create_document", {
+      project: "Alpha",
+      filename: "e.txt",
+      content: "a😀b",
+    });
+    const first = await call(agent, "get_document", {
+      id: d.data.id,
+      limit: 2,
+    });
+    expect(first.data).toMatchObject({ content: "a", nextOffset: 1 });
+    const second = await call(agent, "get_document", {
+      id: d.data.id,
+      offset: 1,
+      limit: 2,
+    });
+    expect(second.data).toMatchObject({ content: "😀", nextOffset: 3 });
+  });
+
+  it("returns small images inline as an MCP image block", async () => {
+    const { agent } = await setup();
+    const PNG = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(32, 1),
+    ]);
+    const d = await call(agent, "create_document", {
+      project: "Alpha",
+      filename: "pic.png",
+      contentBase64: PNG.toString("base64"),
+    });
+    const res = await agent.callTool({
+      name: "get_document",
+      arguments: { id: d.data.id },
+    });
+    const content = res.content as Array<Record<string, unknown>>;
+    expect(content[1]).toEqual({
+      type: "image",
+      data: PNG.toString("base64"),
+      mimeType: "image/png",
+    });
+    expect(res.structuredContent).toMatchObject({ filename: "pic.png" });
+    const off = await agent.callTool({
+      name: "get_document",
+      arguments: { id: d.data.id, includeContent: false },
+    });
+    expect(off.content).toHaveLength(1);
+  });
+
+  it("updates text content in place: same id and url, binaries refused", async () => {
+    const { agent } = await setup();
+    const d = await call(agent, "create_document", {
+      project: "Alpha",
+      filename: "notes.md",
+      content: "# v1",
+    });
+    const upd = await call(agent, "update_document", {
+      id: d.data.id,
+      content: "# v2",
+      expectedUpdatedAt: d.data.updatedAt,
+    });
+    expect(upd.isError).toBe(false);
+    expect(upd.data).toMatchObject({ id: d.data.id, url: d.data.url });
+    const got = await call(agent, "get_document", { id: d.data.id });
+    expect(got.data.content).toBe("# v2");
+    expect(got.data.url).toBe(d.data.url);
+
+    const stale = await call(agent, "update_document", {
+      id: d.data.id,
+      content: "# v3",
+      expectedUpdatedAt: d.data.updatedAt,
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.text).toMatch(/modified/);
+
+    const pdf = await call(agent, "create_document", {
+      project: "Alpha",
+      filename: "spec.pdf",
+      contentBase64: PDF.toString("base64"),
+    });
+    const refused = await call(agent, "update_document", {
+      id: pdf.data.id,
+      content: "text",
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/in place/);
+  });
+
   it("returns binaries as metadata + url only", async () => {
     const { agent } = await setup();
     const created = await call(agent, "create_document", {

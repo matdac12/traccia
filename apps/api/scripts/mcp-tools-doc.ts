@@ -51,9 +51,9 @@ export const RETURNS: Record<string, string> = {
   delete_memory:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   list_documents:
-    "`{ items, nextCursor? }`. Each document: `id`, `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.",
+    "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.",
   get_document:
-    "The document metadata (as in `list_documents`), plus `content` (the text) for text/markdown, text/plain and application/json. Other types return metadata and `url` only.",
+    "The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.",
   create_document:
     "The created document (as in `list_documents`) plus `markdown`: a snippet to paste into an issue or comment.",
   update_document: "The updated document (as in `list_documents`).",

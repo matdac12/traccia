@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -171,28 +171,55 @@ describe("documents: update, get, list", () => {
     vi.setSystemTime(Date.parse("2026-10-10T00:00:00.000Z"));
     const d = await make("old.md", "x", { description: "first" });
     vi.setSystemTime(Date.parse("2026-10-10T00:00:01.000Z"));
-    const u = services.documents.update(d.id, {
+    const u = await services.documents.update(d.id, {
       filename: "new.md",
       expectedUpdatedAt: d.updatedAt,
     });
     expect(u).toMatchObject({ filename: "new.md", description: "first" });
     expect(find("old")).toEqual([]);
     expect(find("new")).toHaveLength(1);
-    expect(() =>
+    await expect(
       services.documents.update(d.id, {
         description: "x",
         expectedUpdatedAt: d.updatedAt,
       }),
-    ).toThrowError(expect.objectContaining({ code: "conflict" }));
-    expect(() => services.documents.update(d.id, {})).toThrowError(
-      expect.objectContaining({ code: "validation_error" }),
-    );
-    expect(() =>
+    ).rejects.toMatchObject({ code: "conflict" });
+    await expect(services.documents.update(d.id, {})).rejects.toMatchObject({
+      code: "validation_error",
+    });
+    await expect(
       services.documents.update(d.id, { description: "d".repeat(2001) }),
-    ).toThrowError(expect.objectContaining({ code: "validation_error" }));
-    expect(() =>
+    ).rejects.toMatchObject({ code: "validation_error" });
+    await expect(
       services.documents.update("nope", { description: "x" }),
-    ).toThrowError(expect.objectContaining({ code: "not_found" }));
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("query is FTS: words in any order, last word a prefix, punctuation inert", async () => {
+    const { make, services, project } = await setup();
+    const r = await make("report.md", "r", {
+      description: "quarterly numbers for finance",
+    });
+    await make("other.md", "o", { description: "numbers only" });
+    const ids = (query: string) =>
+      services.documents.list(project.id, { query }).items.map((d) => d.id);
+    expect(ids("finance quarterly")).toEqual([r.id]);
+    expect(ids("numbers quart")).toEqual([r.id]);
+    expect(ids('"(finance*')).toEqual([r.id]);
+    expect(ids("!!!")).toEqual([]);
+  });
+
+  it("query with includeDeleted is a substring match over every row", async () => {
+    const { make, services, project } = await setup();
+    const live = await make("alpha-notes.md", "a");
+    const gone = await make("alpha-old.md", "b");
+    services.documents.delete("you", gone.id);
+    const items = services.documents.list(project.id, {
+      query: "pha-",
+      includeDeleted: true,
+    }).items;
+    expect(items.map((d) => d.id).sort()).toEqual([live.id, gone.id].sort());
+    expect(items.find((d) => d.id === gone.id)?.deleted).toBe(true);
   });
 
   it("lists per project with query and keyset pagination", async () => {
@@ -219,6 +246,125 @@ describe("documents: update, get, list", () => {
     expect(() =>
       services.documents.list(project.id, { cursor: "bad" }),
     ).toThrowError(expect.objectContaining({ code: "validation_error" }));
+  });
+});
+
+describe("documents: in-place text content", () => {
+  const read = (dir: string, key: string) =>
+    readFileSync(path.join(dir, ...key.split("/")), "utf8");
+
+  it("replaces the bytes, keeps the id, and deletes the orphaned old file", async () => {
+    const { make, services, files, dir, db } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-10-10T00:00:00.000Z"));
+    const d = await make("notes.md", "# v1");
+    const oldKey = services.documents.getRecord(d.id).storageKey;
+    vi.setSystemTime(Date.parse("2026-10-10T00:00:01.000Z"));
+    const u = await services.documents.update(d.id, {
+      content: "# version two",
+      filename: "notes-v2.md",
+      expectedUpdatedAt: d.updatedAt,
+    });
+    expect(u).toMatchObject({
+      id: d.id,
+      filename: "notes-v2.md",
+      mimeType: "text/markdown",
+      sizeBytes: 13,
+      updatedAt: "2026-10-10T00:00:01.000Z",
+    });
+    expect(u.sha256).not.toBe(d.sha256);
+    const rec = services.documents.getRecord(d.id);
+    expect(rec.storageKey).not.toBe(oldKey);
+    expect(read(dir, rec.storageKey)).toBe("# version two");
+    expect(files()).toHaveLength(1);
+    expect(db.select().from(documents).all()).toHaveLength(1);
+  });
+
+  it("dedupes onto a twin's object and keeps an old object another row (even deleted) still uses", async () => {
+    const { make, services, files, dir } = await setup();
+    const a = await make("a.md", "shared");
+    const b = await make("b.md", "shared");
+    const twin = await make("t.md", "target text");
+    services.documents.delete("you", b.id);
+    const sharedKey = services.documents.getRecord(a.id).storageKey;
+    expect(files()).toHaveLength(2);
+
+    await services.documents.update(a.id, { content: "target text" });
+    expect(services.documents.getRecord(a.id).storageKey).toBe(
+      services.documents.getRecord(twin.id).storageKey,
+    );
+    // b (soft-deleted) still points at the old object, so it survives.
+    expect(files()).toHaveLength(2);
+    expect(read(dir, sharedKey)).toBe("shared");
+
+    services.documents.restore("you", b.id);
+    await services.documents.update(b.id, { content: "fresh" });
+    expect(files()).toHaveLength(2);
+    expect(read(dir, services.documents.getRecord(b.id).storageKey)).toBe(
+      "fresh",
+    );
+  });
+
+  it("same content again is a no-op for storage", async () => {
+    const { make, services, files, dir } = await setup();
+    const d = await make("a.txt", "same", { mimeType: "text/plain" });
+    const key = services.documents.getRecord(d.id).storageKey;
+    await services.documents.update(d.id, { content: "same" });
+    expect(services.documents.getRecord(d.id).storageKey).toBe(key);
+    expect(files()).toHaveLength(1);
+    expect(read(dir, key)).toBe("same");
+  });
+
+  it("refuses binary documents, oversize and invalid text without touching storage", async () => {
+    const { make, services, project, files } = await setup();
+    const png = await services.documents.create("you", project.id, {
+      filename: "p.png",
+      mimeType: "image/png",
+      content: PNG,
+    });
+    const md = await make("a.md", "x");
+    await expect(
+      services.documents.update(png.id, { content: "text" }),
+    ).rejects.toMatchObject({ code: "validation_error" });
+    await expect(
+      services.documents.update(md.id, {
+        content: "a".repeat(10 * 1024 * 1024 + 1),
+      }),
+    ).rejects.toMatchObject({ code: "validation_error" });
+    await expect(
+      services.documents.update(md.id, { content: "" }),
+    ).rejects.toMatchObject({ code: "validation_error" });
+    expect(files()).toHaveLength(2);
+    expect(services.documents.get(md.id).sha256).toBe(md.sha256);
+  });
+
+  it("a stale expectedUpdatedAt is a conflict and leaves no new file", async () => {
+    const { make, services, files, dir } = await setup();
+    const d = await make("a.md", "v1");
+    const key = services.documents.getRecord(d.id).storageKey;
+    await expect(
+      services.documents.update(d.id, {
+        content: "v2",
+        expectedUpdatedAt: "2000-01-01T00:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(files()).toHaveLength(1);
+    expect(read(dir, key)).toBe("v1");
+  });
+
+  it("a failed transaction keeps the old file and row and drops the new upload", async () => {
+    const { make, services, files, dir, db } = await setup();
+    const d = await make("a.md", "v1");
+    const before = services.documents.getRecord(d.id);
+    db.run(
+      sql`CREATE TRIGGER fail_doc_update BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+    );
+    await expect(
+      services.documents.update(d.id, { content: "v2" }),
+    ).rejects.toThrow(/boom/);
+    expect(services.documents.getRecord(d.id)).toEqual(before);
+    expect(files()).toHaveLength(1);
+    expect(read(dir, before.storageKey)).toBe("v1");
   });
 });
 

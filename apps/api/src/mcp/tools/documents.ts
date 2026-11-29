@@ -2,15 +2,23 @@ import type { Readable } from "node:stream";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { mcpPaginationShape } from "@traccia/shared";
 import { z } from "zod";
-import { DOCUMENT_MAX_BYTES, type Document } from "../../service/documents.js";
+import {
+  DOCUMENT_MAX_BYTES,
+  type Document,
+  INLINE_TEXT_TYPES,
+  toDocument,
+} from "../../service/documents.js";
 import { ValidationError } from "../../service/errors.js";
 import { createServices } from "../../service/index.js";
 import { StorageNotFoundError } from "../../storage/index.js";
+import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
 import {
   type AttachmentToolDeps,
   decodeBase64Upload,
+  IMAGE_TYPES,
   inferMimeType,
+  MAX_INLINE_IMAGE_BYTES,
   markdownFor,
   readAll,
 } from "./attachments.js";
@@ -23,15 +31,37 @@ import {
   READ_ONLY,
 } from "./helpers.js";
 import { compactObject } from "./present.js";
-
-/** Types `get_document` returns as text (ADR 0014); everything else is metadata + URL. */
-const INLINE_TEXT_TYPES = new Set([
-  "text/markdown",
-  "text/plain",
-  "application/json",
-]);
+import { runLogged } from "./run.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
+
+/** Default `limit` of `get_document` text chunks, in characters. */
+export const DOCUMENT_CHUNK_CHARS = 24_000;
+
+/**
+ * One chunk of `full` starting at `offset` (UTF-16 code units, like
+ * `String.length`). A chunk never ends between the halves of a surrogate
+ * pair, so an emoji is never split across two reads. Paging fields appear
+ * only when they carry information: `totalChars` when the read is partial,
+ * plus `truncated` and `nextOffset` while text remains.
+ */
+export function textChunk(full: string, offset: number, limit: number) {
+  let end = Math.min(offset + limit, full.length);
+  const high = full.charCodeAt(end - 1);
+  if (end < full.length && end - offset > 1 && high >= 0xd800 && high <= 0xdbff)
+    end--;
+  const content = full.slice(offset, end);
+  const read = Math.min(offset, full.length) + content.length;
+  if (read < full.length) {
+    return {
+      content,
+      truncated: true,
+      totalChars: full.length,
+      nextOffset: read,
+    };
+  }
+  return offset > 0 ? { content, totalChars: full.length } : { content };
+}
 
 const DELETE_NOTE =
   "Soft-delete a document (restorable via restore). purge=true permanently removes an already-deleted document and its file; agents may purge documents.";
@@ -42,7 +72,7 @@ export function registerDocumentTools(
   deps: AttachmentToolDeps,
 ) {
   const { config } = ctx.container;
-  const { documents, trash } = createServices({
+  const { documents, projects, trash } = createServices({
     db: ctx.container.db,
     defaultIssueKey: config.defaultIssueKey,
     allowAgentPurge: config.allowAgentPurge,
@@ -50,9 +80,11 @@ export function registerDocumentTools(
   });
   const urlFor = (id: string) =>
     `${config.baseUrl.replace(/\/+$/, "")}/files/doc/${id}`;
-  const present = (d: Document) =>
+  /** `project` is the project key; `projectId` stays for older clients. */
+  const present = (d: Document, project = projects.get(d.projectId).key) =>
     compactObject({
       id: d.id,
+      project,
       projectId: d.projectId,
       filename: d.filename,
       mimeType: d.mimeType,
@@ -73,36 +105,85 @@ export function registerDocumentTools(
     READ_ONLY,
     {
       project: projectRef,
-      query: z.string().optional().describe("Match filename or description."),
+      query: z
+        .string()
+        .optional()
+        .describe("Words in filename or description (any order)."),
       includeDeleted: z.boolean().optional(),
       ...mcpPaginationShape,
     },
     ({ project, ...q }) => {
       const page = documents.list(project, q);
-      return { items: page.items.map(present), nextCursor: page.nextCursor };
+      const key = projects.get(project).key;
+      return {
+        items: page.items.map((d) => present(d, key)),
+        nextCursor: page.nextCursor,
+      };
     },
   );
 
-  defineTool(
-    server,
-    ctx,
+  const readFile = async (storageKey: string) => {
+    try {
+      const { stream } = await deps.storage.get(storageKey);
+      return await readAll(stream);
+    } catch (err) {
+      if (!(err instanceof StorageNotFoundError)) throw err;
+      throw new ValidationError("Document file is missing from storage");
+    }
+  };
+
+  // Registered directly (not via defineTool): an image adds a second content block.
+  server.registerTool(
     "get_document",
-    "Get a document's metadata. text/markdown, text/plain and application/json are also returned inline as content; other types only get the url (fetched with the API token).",
-    READ_ONLY,
-    { id: z.string().min(1).describe("Document id.") },
-    async ({ id }) => {
-      const record = documents.getRecord(id);
-      const meta = present(documents.get(id));
-      if (!INLINE_TEXT_TYPES.has(record.mimeType)) return meta;
-      try {
-        const { stream } = await deps.storage.get(record.storageKey);
-        const content = (await readAll(stream)).toString("utf8");
-        return { ...meta, content };
-      } catch (err) {
-        if (!(err instanceof StorageNotFoundError)) throw err;
-        throw new ValidationError("Document file is missing from storage");
-      }
+    {
+      annotations: READ_ONLY,
+      description:
+        "Get a document's metadata. Text types also return content, chunked by offset/limit (truncated + nextOffset while more remains); images under 2 MB an image block; other types only the url (fetched with the API token).",
+      inputSchema: {
+        id: z.string().min(1).describe("Document id."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Character offset for text content (default 0)."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100_000)
+          .optional()
+          .describe(
+            "Max characters of text content to return (default 24000).",
+          ),
+        includeContent: z
+          .boolean()
+          .optional()
+          .describe("Return text/image content inline (default true)."),
+      },
     },
+    ({ id, offset = 0, limit = DOCUMENT_CHUNK_CHARS, includeContent }) =>
+      runLogged(ctx, "get_document", async () => {
+        const record = documents.getRecord(id);
+        const meta = present(toDocument(record));
+        if (includeContent === false) return toolResult(meta);
+        if (INLINE_TEXT_TYPES.has(record.mimeType)) {
+          const full = (await readFile(record.storageKey)).toString("utf8");
+          return toolResult({ ...meta, ...textChunk(full, offset, limit) });
+        }
+        const result = toolResult(meta);
+        if (
+          IMAGE_TYPES.has(record.mimeType) &&
+          record.sizeBytes <= MAX_INLINE_IMAGE_BYTES
+        ) {
+          result.content.push({
+            type: "image",
+            data: (await readFile(record.storageKey)).toString("base64"),
+            mimeType: record.mimeType,
+          });
+        }
+        return result;
+      }),
   );
 
   defineTool(
@@ -164,15 +245,21 @@ export function registerDocumentTools(
     server,
     ctx,
     "update_document",
-    "Rename and/or re-describe a document (the bytes never change). expectedUpdatedAt fails on concurrent edits.",
+    "Rename, re-describe and/or replace a text document's content in place (id and url stay the same; binary files never change). expectedUpdatedAt fails on concurrent edits.",
     IDEMPOTENT_WRITE,
     {
       id: z.string().min(1).describe("Document id."),
       filename: z.string().optional(),
       description: z.string().optional().describe("Max 2000 chars."),
+      content: z
+        .string()
+        .optional()
+        .describe(
+          "Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable.",
+        ),
       expectedUpdatedAt: z.string().optional(),
     },
-    ({ id, ...patch }) => present(documents.update(id, patch)),
+    async ({ id, ...patch }) => present(await documents.update(id, patch)),
   );
 
   defineTool(

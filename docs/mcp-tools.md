@@ -262,22 +262,25 @@ List a project's documents (files), most recently updated first. Metadata only; 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `project` | string | yes | Project key, name or id. |
-| `query` | string | no | Match filename or description. |
+| `query` | string | no | Words in filename or description (any order). |
 | `includeDeleted` | boolean | no |  |
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each document: `id`, `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.
 
 ## get_document
 
-Get a document's metadata. text/markdown, text/plain and application/json are also returned inline as content; other types only get the url (fetched with the API token).
+Get a document's metadata. Text types also return content, chunked by offset/limit (truncated + nextOffset while more remains); images under 2 MB an image block; other types only the url (fetched with the API token).
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | Document id. |
+| `offset` | integer | no | Character offset for text content (default 0). |
+| `limit` | integer | no | Max characters of text content to return (default 24000). |
+| `includeContent` | boolean | no | Return text/image content inline (default true). |
 
-**Returns:** The document metadata (as in `list_documents`), plus `content` (the text) for text/markdown, text/plain and application/json. Other types return metadata and `url` only.
+**Returns:** The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.
 
 ## create_document
 
@@ -297,13 +300,14 @@ Add a file to a project's Files. Give exactly one of content (text), contentBase
 
 ## update_document
 
-Rename and/or re-describe a document (the bytes never change). expectedUpdatedAt fails on concurrent edits.
+Rename, re-describe and/or replace a text document's content in place (id and url stay the same; binary files never change). expectedUpdatedAt fails on concurrent edits.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | Document id. |
 | `filename` | string | no |  |
 | `description` | string | no | Max 2000 chars. |
+| `content` | string | no | Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable. |
 | `expectedUpdatedAt` | string | no |  |
 
 **Returns:** The updated document (as in `list_documents`).
