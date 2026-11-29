@@ -41,15 +41,16 @@ export const DOCUMENT_CHUNK_CHARS = 24_000;
 /**
  * One chunk of `full` starting at `offset` (UTF-16 code units, like
  * `String.length`). A chunk never ends between the halves of a surrogate
- * pair, so an emoji is never split across two reads. Paging fields appear
- * only when they carry information: `totalChars` when the read is partial,
- * plus `truncated` and `nextOffset` while text remains.
+ * pair, so following `nextOffset` never splits an emoji: the chunk ends one
+ * unit early, or one unit late when the pair is all it holds. Paging fields
+ * appear only when they carry information: `totalChars` when the read is
+ * partial, plus `truncated` and `nextOffset` while text remains.
  */
 export function textChunk(full: string, offset: number, limit: number) {
   let end = Math.min(offset + limit, full.length);
-  const high = full.charCodeAt(end - 1);
-  if (end < full.length && end - offset > 1 && high >= 0xd800 && high <= 0xdbff)
-    end--;
+  const last = full.charCodeAt(end - 1);
+  if (end > offset && end < full.length && last >= 0xd800 && last <= 0xdbff)
+    end += end - offset > 1 ? -1 : 1;
   const content = full.slice(offset, end);
   const read = Math.min(offset, full.length) + content.length;
   if (read < full.length) {
@@ -122,10 +123,11 @@ export function registerDocumentTools(
     },
   );
 
-  const readFile = async (storageKey: string) => {
+  /** The current bytes and the record they belong to (it may be newer than the caller's). */
+  const readFile = async (id: string) => {
     try {
-      const { stream } = await deps.storage.get(storageKey);
-      return await readAll(stream);
+      const { record, stream } = await documents.openFile(id);
+      return { record, bytes: await readAll(stream) };
     } catch (err) {
       if (!(err instanceof StorageNotFoundError)) throw err;
       throw new ValidationError("Document file is missing from storage");
@@ -165,23 +167,25 @@ export function registerDocumentTools(
     ({ id, offset = 0, limit = DOCUMENT_CHUNK_CHARS, includeContent }) =>
       runLogged(ctx, "get_document", async () => {
         const record = documents.getRecord(id);
-        const meta = present(toDocument(record));
-        if (includeContent === false) return toolResult(meta);
-        if (INLINE_TEXT_TYPES.has(record.mimeType)) {
-          const full = (await readFile(record.storageKey)).toString("utf8");
+        const isText = INLINE_TEXT_TYPES.has(record.mimeType);
+        const isImage =
+          IMAGE_TYPES.has(record.mimeType) &&
+          record.sizeBytes <= MAX_INLINE_IMAGE_BYTES;
+        if (includeContent === false || !(isText || isImage)) {
+          return toolResult(present(toDocument(record)));
+        }
+        const file = await readFile(id);
+        const meta = present(toDocument(file.record));
+        if (isText) {
+          const full = file.bytes.toString("utf8");
           return toolResult({ ...meta, ...textChunk(full, offset, limit) });
         }
         const result = toolResult(meta);
-        if (
-          IMAGE_TYPES.has(record.mimeType) &&
-          record.sizeBytes <= MAX_INLINE_IMAGE_BYTES
-        ) {
-          result.content.push({
-            type: "image",
-            data: (await readFile(record.storageKey)).toString("base64"),
-            mimeType: record.mimeType,
-          });
-        }
+        result.content.push({
+          type: "image",
+          data: file.bytes.toString("base64"),
+          mimeType: record.mimeType,
+        });
         return result;
       }),
   );

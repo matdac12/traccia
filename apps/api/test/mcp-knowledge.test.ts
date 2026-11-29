@@ -330,6 +330,13 @@ describe("document tools", () => {
       limit: 2,
     });
     expect(second.data).toMatchObject({ content: "😀", nextOffset: 3 });
+    // A one-char limit still returns the whole pair rather than half of it.
+    const tiny = await call(agent, "get_document", {
+      id: d.data.id,
+      offset: 1,
+      limit: 1,
+    });
+    expect(tiny.data).toMatchObject({ content: "😀", nextOffset: 3 });
   });
 
   it("returns small images inline as an MCP image block", async () => {

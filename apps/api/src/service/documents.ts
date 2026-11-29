@@ -9,6 +9,7 @@ import {
   type AttachmentStorage,
   AttachmentValidationError,
   generateStorageKey,
+  StorageNotFoundError,
   sanitizeFilename,
   storeUpload,
 } from "../storage/index.js";
@@ -224,6 +225,26 @@ export function createDocumentsService(ctx: ServiceContext) {
     /** Like `get`, but with the `storageKey` the download route needs. */
     getRecord(id: string): DocumentRecord {
       return findRecord(ctx.db, id);
+    },
+
+    /**
+     * Opens a live document's stored bytes, with the record they belong to.
+     * An in-place edit deletes the old object right after its commit, so a
+     * reader that fetched the record just before can find its key gone: it
+     * re-reads the record once and follows the new key. A file missing for
+     * any other reason still throws `StorageNotFoundError`.
+     */
+    async openFile(id: string) {
+      const storage = requireStorage();
+      const record = findRecord(ctx.db, id);
+      try {
+        return { record, ...(await storage.get(record.storageKey)) };
+      } catch (err) {
+        if (!(err instanceof StorageNotFoundError)) throw err;
+        const fresh = findRecord(ctx.db, id);
+        if (fresh.storageKey === record.storageKey) throw err;
+        return { record: fresh, ...(await storage.get(fresh.storageKey)) };
+      }
     },
 
     /**

@@ -10,7 +10,7 @@ import { DOCUMENT_MAX_BYTES } from "../service/documents.js";
 import { NotFoundError, ValidationError } from "../service/errors.js";
 import { contentDisposition, StorageNotFoundError } from "../storage/index.js";
 import type { AppContainer, AppEnv } from "./env.js";
-import { fileStorageFor, servicesFor } from "./services.js";
+import { servicesFor } from "./services.js";
 import { ifMatch, validateBody, validateQuery } from "./validate.js";
 
 type Upload = {
@@ -110,7 +110,6 @@ export function mountDocumentRoutes(
   auth: MiddlewareHandler<AppEnv>,
 ) {
   const { documents, trash } = servicesFor(container);
-  const storage = fileStorageFor(container);
   const baseUrl = container.config.baseUrl.replace(/\/+$/, "");
   const withUrl = <
     T extends { id: string; filename: string; mimeType: string },
@@ -165,19 +164,21 @@ export function mountDocumentRoutes(
   });
 
   const download = async (c: Context<AppEnv>) => {
-    const record = documents.getRecord(c.req.param("id") ?? "");
-    const headers: Record<string, string> = {
-      "Content-Type": record.mimeType,
-      "Content-Disposition": contentDisposition(
-        record.mimeType,
-        record.filename,
-      ),
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-cache",
-    };
     try {
-      const { stream, size } = await storage.get(record.storageKey);
-      headers["Content-Length"] = String(size);
+      // openFile follows an in-place edit that replaced the file mid-request.
+      const { record, stream, size } = await documents.openFile(
+        c.req.param("id") ?? "",
+      );
+      const headers: Record<string, string> = {
+        "Content-Type": record.mimeType,
+        "Content-Disposition": contentDisposition(
+          record.mimeType,
+          record.filename,
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-cache",
+        "Content-Length": String(size),
+      };
       if (c.req.method === "HEAD") {
         stream.destroy();
         return new Response(null, { headers });

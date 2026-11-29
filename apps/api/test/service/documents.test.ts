@@ -7,7 +7,11 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { documents } from "../../src/db/schema.js";
 import { createServices } from "../../src/service/index.js";
-import { LocalDiskStorage } from "../../src/storage/index.js";
+import {
+  type AttachmentStorage,
+  LocalDiskStorage,
+  StorageNotFoundError,
+} from "../../src/storage/index.js";
 import { createTestDb } from "../helpers/test-db.js";
 import { onCleanup } from "./helpers.js";
 
@@ -18,7 +22,13 @@ const PNG = Buffer.concat([
 
 afterEach(() => vi.useRealTimers());
 
-async function setup(opts: { allowAgentPurge?: boolean } = {}) {
+async function setup(
+  opts: {
+    allowAgentPurge?: boolean;
+    wrapStorage?: (s: AttachmentStorage) => AttachmentStorage;
+  } = {},
+) {
+  const { wrapStorage = (s) => s, ...rest } = opts;
   const { sqlite, db } = createTestDb();
   onCleanup(() => sqlite.close());
   const dir = await mkdtemp(path.join(tmpdir(), "docs-"));
@@ -26,8 +36,8 @@ async function setup(opts: { allowAgentPurge?: boolean } = {}) {
   const services = createServices({
     db,
     defaultIssueKey: "MAT",
-    storage: new LocalDiskStorage(dir),
-    ...opts,
+    storage: wrapStorage(new LocalDiskStorage(dir)),
+    ...rest,
   });
   const project = services.projects.create("you", { name: "P" });
   const files = () => {
@@ -350,6 +360,42 @@ describe("documents: in-place text content", () => {
     ).rejects.toMatchObject({ code: "conflict" });
     expect(files()).toHaveLength(1);
     expect(read(dir, key)).toBe("v1");
+  });
+
+  it("openFile follows an in-place edit that replaced the object mid-read", async () => {
+    // The first read is overtaken by an edit: the reader holds the old key,
+    // which the edit deletes after commit.
+    let raceWith: (() => Promise<unknown>) | undefined;
+    const { make, services } = await setup({
+      wrapStorage: (inner) => ({
+        put: (k, d, m) => inner.put(k, d, m),
+        delete: (k) => inner.delete(k),
+        get: async (k) => {
+          const race = raceWith;
+          raceWith = undefined;
+          await race?.();
+          return inner.get(k);
+        },
+      }),
+    });
+    const d = await make("a.md", "v1");
+    raceWith = () => services.documents.update(d.id, { content: "v2" });
+    const file = await services.documents.openFile(d.id);
+    const chunks: Buffer[] = [];
+    for await (const c of file.stream) chunks.push(c as Buffer);
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("v2");
+    expect(file.record.sha256).toBe(services.documents.get(d.id).sha256);
+    expect(file.size).toBe(2);
+  });
+
+  it("openFile still reports a genuinely missing file", async () => {
+    const { make, services, dir } = await setup();
+    const d = await make("a.md", "v1");
+    const key = services.documents.getRecord(d.id).storageKey;
+    await rm(path.join(dir, ...key.split("/")));
+    await expect(services.documents.openFile(d.id)).rejects.toThrow(
+      StorageNotFoundError,
+    );
   });
 
   it("a failed transaction keeps the old file and row and drops the new upload", async () => {
