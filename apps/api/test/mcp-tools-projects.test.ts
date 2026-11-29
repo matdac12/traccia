@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServices } from "../src/service/index.js";
 import { LocalDiskStorage } from "../src/storage/index.js";
 import { call, startMcp } from "./helpers/mcp-client.js";
@@ -341,14 +341,33 @@ describe("get_project briefing", () => {
   it("caps each list at the 50 most recently updated items", async () => {
     const { agent, s, memory, document } = await briefingSetup();
     const made = [];
-    for (let i = 0; i < 55; i++) made.push(memory(`Memory ${i}`));
-    for (let i = 0; i < 55; i++) await document(`doc-${i}.md`);
-    // Touching the oldest memory moves it to the front.
-    s.memories.save("agent", { id: made[0]?.id ?? "", body: "touched" });
+    const docs = [];
+    // One second apart, so "most recently updated" has a single answer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-01-01T00:00:00Z");
+      for (let i = 0; i < 55; i++) {
+        vi.setSystemTime(start + i * 1000);
+        made.push(memory(`Memory ${i}`));
+        docs.push(await document(`doc-${i}.md`));
+      }
+      // Touching the oldest memory moves it to the front.
+      vi.setSystemTime(start + 55 * 1000);
+      s.memories.save("agent", { id: made[0]?.id ?? "", body: "touched" });
+    } finally {
+      vi.useRealTimers();
+    }
     const got = await call(agent, "get_project", { project: "Alpha" });
-    expect(got.data.memories).toHaveLength(50);
-    expect(got.data.documents).toHaveLength(50);
-    expect(got.data.memories[0].id).toBe(made[0]?.id);
+    const ids = (items: { id: string }[]) => items.map((i) => i.id);
+    expect(ids(got.data.memories)).toEqual(
+      [made[0], ...made.slice(6).reverse()].map((m) => m?.id),
+    );
+    expect(ids(got.data.documents)).toEqual(
+      docs
+        .slice(5)
+        .reverse()
+        .map((d) => d.id),
+    );
   });
 
   it("keeps a typical briefing compact", async () => {
