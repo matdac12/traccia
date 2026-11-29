@@ -5,6 +5,7 @@ Traccia's primary users are AI coding agents connecting over MCP. This spec defi
 - Terms: [`GLOSSARY.md`](../GLOSSARY.md).
 - Related ADRs: [ADR 0003](adr/0003-two-actors-plain-column.md) (two actors kept), [ADR 0006](adr/0006-one-service-layer-stateless-mcp-on-hono.md) (thin MCP over one service layer), [ADR 0014](adr/0014-project-documentation-memories-and-documents.md) (amended for in-place text document updates).
 - Build order: milestone **P13 Agent-First MCP**, issues numbered `01` to `08` (§8).
+- Status: implemented. [mcp-tools.md](mcp-tools.md) is generated from the shipped tools and is the reference for their current behavior.
 
 ## 1. Scope
 
@@ -195,10 +196,10 @@ Memories remain strictly **project-scoped** (ADR 0014).
   *(Update `apps/api/src/db/schema.ts` with `supersededBy: text("superseded_by").references((): AnySQLiteColumn => memories.id)` and a `CHECK (superseded_by IS NULL OR superseded_by <> id)` constraint where supported or enforced in service; note SQLite `ALTER TABLE ADD COLUMN` cannot add a table-level `CHECK` referencing another column cleanly in all versions, so enforce `superseded_by !== memory.id` in the service and add a column-level or table check only if Drizzle generates clean SQLite SQL — verify migration runs cleanly against an existing migrated DB in tests.)*
 - **Service (`apps/api/src/service/memories.ts`):**
   - `saveMemoryInputSchema` adds `supersededBy: z.string().min(1).nullable().optional()`.
-  - Validation: `supersededBy` cannot equal `memory.id` (`validation_error`); if non-null, must reference a live, non-deleted memory in the **same project** (`validation_error` if another project, `not_found` if missing/deleted). `null` clears it.
+  - Validation: `supersededBy` cannot equal `memory.id` (`validation_error`); if non-null, must reference a live, non-deleted memory in the **same project** (`validation_error` if another project, `not_found` if missing/deleted). A `supersededBy` that would close a cycle (the target is already superseded, directly or through others, by this memory) is a `validation_error`. `null` clears it.
   - `listMemoriesInputSchema` adds `includeSuperseded: z.boolean().optional()`.
   - Default behavior:
-    - **MCP `list_memories`:** defaults to `includeSuperseded: false` (SQL `superseded_by IS NULL`), hiding superseded entries unless the caller passes `includeSuperseded: true`.
+    - **MCP `list_memories`:** defaults to `includeSuperseded: false`, hiding superseded entries. A memory counts as superseded only while its replacement is live (`superseded_by IS NULL` or the replacement is soft-deleted keeps it visible), so trashing the replacement brings the old memory back. Hidden unless the caller passes `includeSuperseded: true`.
     - **REST `GET /v1/projects/:idOrKey/memories`:** defaults to `includeSuperseded: true` so the existing web dashboard continues showing every non-deleted memory with zero UI changes (and accepts `?includeSuperseded=false` if desired).
   - MCP `presentMemory` adds `project` (the project's uppercase key, e.g. `"TRC"`) and `supersededBy` (omitted when null) while keeping `projectId` for backwards compatibility.
 

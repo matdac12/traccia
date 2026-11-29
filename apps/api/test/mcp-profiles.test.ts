@@ -58,20 +58,37 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   delete_milestone: DELETE,
 };
 
-/** Spec §2.3 `readonly`: every tool with `readOnlyHint: true`. */
-const READONLY_TOOLS = Object.keys(EXPECTED_ANNOTATIONS)
-  .filter((n) => EXPECTED_ANNOTATIONS[n] === READ)
-  .sort();
+/**
+ * Spec §2.3 `readonly`: the 14 tools with `readOnlyHint: true`. The server
+ * admits every such tool on its own; spelling the list out makes a new read
+ * tool fail these tests until it is added here on purpose.
+ */
+const READONLY_TOOLS = [
+  "get_attachment",
+  "get_document",
+  "get_issue",
+  "get_issues",
+  "get_memory",
+  "get_project",
+  "list_comments",
+  "list_documents",
+  "list_issue_labels",
+  "list_issues",
+  "list_memories",
+  "list_milestones",
+  "list_projects",
+  "whoami",
+];
 
-/** Spec §2.3 `worker`: the readonly tools plus the everyday writes. */
+/** Spec §2.3 `worker`: the 14 readonly tools plus the 7 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
-  "save_issue",
   "batch_create_issues",
-  "save_comment",
   "create_attachment",
-  "save_memory",
   "create_document",
+  "save_comment",
+  "save_issue",
+  "save_memory",
   "update_document",
 ].sort();
 
@@ -171,11 +188,20 @@ describe("MCP profiles", () => {
   it("serves only read-only tools for profile=readonly", async () => {
     const names = await toolNames(await connect("?profile=readonly"));
     expect([...names].sort()).toEqual(READONLY_TOOLS);
+    expect(names).toHaveLength(14);
+  });
+
+  it("serves exactly the tools annotated read-only for profile=readonly", () => {
+    const annotatedReadOnly = Object.keys(EXPECTED_ANNOTATIONS)
+      .filter((n) => EXPECTED_ANNOTATIONS[n] === READ)
+      .sort();
+    expect(READONLY_TOOLS).toEqual(annotatedReadOnly);
   });
 
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
+    expect(names).toHaveLength(21);
   });
 
   it("keeps the full registration order within a profile", async () => {

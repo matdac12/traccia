@@ -6,6 +6,16 @@ Traccia exposes 32 tools over MCP. Every tool call is attributed to the actor of
 
 Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted.
 
+## Profiles
+
+A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.
+
+- `/mcp` or `/mcp?profile=full`: all 32 tools.
+- `/mcp?profile=worker`: `worker` (21 tools), the read-only tools plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. Not served: `delete_issue`, `delete_comment`, `delete_attachment`, `delete_memory`, `delete_document`, `save_project`, `delete_project`, `save_milestone`, `delete_milestone`, `save_issue_label`, `restore`.
+- `/mcp?profile=readonly`: `readonly` (14 tools), only the tools that change nothing.
+
+Each tool below names the profiles that serve it.
+
 ## Index
 
 - [`whoami`](#whoami)
@@ -49,6 +59,8 @@ No arguments.
 
 **Returns:** `{ actor, tokenName }`
 
+**Profiles:** full, worker, readonly
+
 ## list_issues
 
 List issues, newest update first, as compact items (get_issue for full text). Filters AND together; status values OR; a label array needs ALL labels. Page with nextCursor.
@@ -72,7 +84,9 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted.
+**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker.
+
+**Profiles:** full, worker, readonly
 
 ## get_issue
 
@@ -84,6 +98,8 @@ Get one issue with its full markdown description. `include` defaults to comments
 | `include` | `comments` \| `attachments` \| `activity` \| `children` \| `relations`[] | no |  |
 
 **Returns:** A compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`.
+
+**Profiles:** full, worker, readonly
 
 ## save_issue
 
@@ -116,7 +132,9 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `comment` | string | no | Optional markdown comment added atomically with this save. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given.
+**Returns:** The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
+
+**Profiles:** full, worker
 
 ## delete_issue
 
@@ -129,6 +147,8 @@ Soft-delete an issue with its sub-issues, comments and attachments (restorable v
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
 
+**Profiles:** full
+
 ## batch_create_issues
 
 Create up to 25 issues atomically (all or none), with labels, relations and an optional comment each. parentId, blockedBy, blocks, related take an item's `ref` or an existing issue. Returns items in input order.
@@ -137,7 +157,9 @@ Create up to 25 issues atomically (all or none), with labels, relations and an o
 | --- | --- | --- | --- |
 | `items` | object[] | yes |  |
 
-**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. On any failure nothing is created and the error names the item (`items[i] (ref '...')`).
+**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.
+
+**Profiles:** full, worker
 
 ## get_issues
 
@@ -148,7 +170,9 @@ Get up to 20 issues in one call, each shaped like get_issue. `include` defaults 
 | `ids` | string[] | yes | Issue identifiers (ABC-123) or ids. |
 | `include` | `comments` \| `attachments` \| `activity` \| `children` \| `relations`[] | no |  |
 
-**Returns:** `{ items, notFound? }`. Each item has the `get_issue` shape for the requested `include` sections; `notFound` lists the unknown or deleted ids as given.
+**Returns:** `{ items, notFound? }`. Each item has the `get_issue` shape for the requested `include` sections (default `relations` and `children`). Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.
+
+**Profiles:** full, worker, readonly
 
 ## list_comments
 
@@ -162,7 +186,9 @@ List an issue's comments oldest first, replies right after their parent (parentI
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each comment: `id`, `body`, `actor`, `parentId`, `createdAt`, `updatedAt`, `attachments`, `deleted`. Replies follow their parent, oldest first, in either `order`. A cursor only continues a listing in the same `order`.
+
+**Profiles:** full, worker, readonly
 
 ## save_comment
 
@@ -177,6 +203,8 @@ Create (no id; needs issueId) or edit (with id; own comments only) a comment. pa
 
 **Returns:** The saved comment (same shape as in `list_comments`).
 
+**Profiles:** full, worker
+
 ## delete_comment
 
 Soft-delete a comment and its replies (restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).
@@ -187,6 +215,8 @@ Soft-delete a comment and its replies (restorable via restore). purge=true perma
 | `purge` | boolean | no |  |
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
+
+**Profiles:** full
 
 ## create_attachment
 
@@ -203,6 +233,8 @@ Attach a file (e.g. a screenshot) to an issue or comment. Give exactly one of co
 
 **Returns:** `{ id, filename, mimeType, sizeBytes, url, markdown }`. Paste `markdown` into a comment or description.
 
+**Profiles:** full, worker
+
 ## get_attachment
 
 Get an attachment's metadata; images under 2 MB are also returned inline unless includeContent is false.
@@ -214,6 +246,8 @@ Get an attachment's metadata; images under 2 MB are also returned inline unless 
 
 **Returns:** Metadata `{ id, filename, mimeType, sizeBytes, commentId, createdAt }`, plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.
 
+**Profiles:** full, worker, readonly
+
 ## delete_attachment
 
 Soft-delete an attachment (restorable). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).
@@ -224,6 +258,8 @@ Soft-delete an attachment (restorable). purge=true permanently removes an alread
 | `purge` | boolean | no |  |
 
 **Returns:** `{ id, deleted: true, purged }`.
+
+**Profiles:** full
 
 ## list_memories
 
@@ -239,7 +275,9 @@ List a project's memories (titled markdown notes), most recently updated first. 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `projectId`, `title`, `bodySnippet`, `tags`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.
+
+**Profiles:** full, worker, readonly
 
 ## get_memory
 
@@ -249,7 +287,9 @@ Get a memory with its full markdown body.
 | --- | --- | --- | --- |
 | `id` | string | yes | Memory id. |
 
-**Returns:** A memory with the full markdown `body` (fields as in `list_memories`).
+**Returns:** A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.
+
+**Profiles:** full, worker, readonly
 
 ## save_memory
 
@@ -267,6 +307,8 @@ Create (no id; needs project + title) or update (with id; only given fields chan
 
 **Returns:** The saved memory (same shape as `get_memory`).
 
+**Profiles:** full, worker
+
 ## delete_memory
 
 Soft-delete a memory (restorable via restore). purge=true permanently removes an already-deleted memory; agents may purge memories.
@@ -277,6 +319,8 @@ Soft-delete a memory (restorable via restore). purge=true permanently removes an
 | `purge` | boolean | no |  |
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
+
+**Profiles:** full
 
 ## list_documents
 
@@ -290,7 +334,9 @@ List a project's documents (files), most recently updated first. Metadata only; 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`.
+**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.
+
+**Profiles:** full, worker, readonly
 
 ## get_document
 
@@ -303,7 +349,9 @@ Get a document's metadata. Text types also return content, chunked by offset/lim
 | `limit` | integer | no | Max characters of text content to return (default 24000). |
 | `includeContent` | boolean | no | Return text/image content inline (default true). |
 
-**Returns:** The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.
+**Returns:** The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Offsets count UTF-16 code units, and a chunk never splits a surrogate pair, so following `nextOffset` keeps emoji whole. Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.
+
+**Profiles:** full, worker, readonly
 
 ## create_document
 
@@ -321,6 +369,8 @@ Add a file to a project's Files. Give exactly one of content (text), contentBase
 
 **Returns:** The created document (as in `list_documents`) plus `markdown`: a snippet to paste into an issue or comment.
 
+**Profiles:** full, worker
+
 ## update_document
 
 Rename, re-describe and/or replace a text document's content in place (id and url stay the same; binary files never change). expectedUpdatedAt fails on concurrent edits.
@@ -333,7 +383,9 @@ Rename, re-describe and/or replace a text document's content in place (id and ur
 | `content` | string | no | Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The updated document (as in `list_documents`).
+**Returns:** The updated document (as in `list_documents`), with the same `id` and `url`. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
+
+**Profiles:** full, worker
 
 ## delete_document
 
@@ -345,6 +397,8 @@ Soft-delete a document (restorable via restore). purge=true permanently removes 
 | `purge` | boolean | no |  |
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
+
+**Profiles:** full
 
 ## list_projects
 
@@ -360,6 +414,8 @@ List projects with issue counts per status.
 
 **Returns:** `{ items, nextCursor? }`. Each project: `id`, `key`, `name`, `status`, `issueCounts` (per status), `deleted`.
 
+**Profiles:** full, worker, readonly
+
 ## get_project
 
 Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.
@@ -370,7 +426,9 @@ Project briefing in one call: description, milestones (with progress), and index
 | `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
 | `includeMilestones` | boolean | no | Default true; ignored when include is given. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.
+
+**Profiles:** full, worker, readonly
 
 ## save_project
 
@@ -386,6 +444,8 @@ Create a project (omit id; name required) or update one (with id).
 
 **Returns:** The saved project: `id`, `key`, `name`, `status`, `description`.
 
+**Profiles:** full
+
 ## delete_project
 
 Soft-delete a project (hides its milestones and issues; restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).
@@ -396,6 +456,8 @@ Soft-delete a project (hides its milestones and issues; restorable via restore).
 | `purge` | boolean | no |  |
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
+
+**Profiles:** full
 
 ## list_milestones
 
@@ -409,6 +471,8 @@ List milestones (all projects, or one) with progress {done,total}; canceled issu
 | `cursor` | string | no | Previous nextCursor. |
 
 **Returns:** `{ items, nextCursor? }`. Each milestone: `id`, `project` (name), `name`, `description`, `targetDate`, `progress` (`{ done, total }`), `deleted`.
+
+**Profiles:** full, worker, readonly
 
 ## save_milestone
 
@@ -424,6 +488,8 @@ Create a milestone (omit id; project and name required) or update one (with id).
 
 **Returns:** The saved milestone (as in `list_milestones`).
 
+**Profiles:** full
+
 ## delete_milestone
 
 Soft-delete a milestone; its issues are kept with milestone cleared (restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).
@@ -434,6 +500,8 @@ Soft-delete a milestone; its issues are kept with milestone cleared (restorable 
 | `purge` | boolean | no |  |
 
 **Returns:** Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.
+
+**Profiles:** full
 
 ## list_issue_labels
 
@@ -446,6 +514,8 @@ List global labels, plus a project's labels when project is given. There is no d
 | `cursor` | string | no | Previous nextCursor. |
 
 **Returns:** `{ items }`. Each label: `id`, `name`, `color`, `project` (name, absent for global labels).
+
+**Profiles:** full, worker, readonly
 
 ## save_issue_label
 
@@ -460,6 +530,8 @@ Create a label (omit id; name required; no project = global) or update name/colo
 
 **Returns:** The saved label (as in `list_issue_labels`).
 
+**Profiles:** full
+
 ## restore
 
 Undo a soft delete: restores the item and everything deleted with it in the same action. Restoring a milestone does not re-link its issues.
@@ -470,3 +542,5 @@ Undo a soft delete: restores the item and everything deleted with it in the same
 | `id` | string | yes | Identifier for issues; id for others. |
 
 **Returns:** `{ type, id, batch, counts }`: everything deleted in the same action comes back.
+
+**Profiles:** full
