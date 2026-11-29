@@ -12,6 +12,7 @@ import { registerCommentTools } from "./tools/comments.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { READ_ONLY } from "./tools/helpers.js";
 import { registerIssueTools } from "./tools/issues.js";
+import { registerIssueBatchTools } from "./tools/issues-batch.js";
 import { registerLabelTools } from "./tools/labels.js";
 import { registerMemoryTools } from "./tools/memories.js";
 import { registerMilestoneTools } from "./tools/milestones.js";
@@ -97,6 +98,7 @@ export function createMcpServer(
   );
 
   registerIssueTools(server, ctx);
+  registerIssueBatchTools(server, ctx);
   registerCommentTools(server, ctx);
   registerAttachmentTools(server, ctx, deps.attachments);
   registerMemoryTools(server, ctx);
