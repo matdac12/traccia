@@ -301,10 +301,16 @@ export function createIssuesService(ctx: ServiceContext) {
           set.sortOrder = patch.sortOrder;
         }
 
+        // Strictly later than the row's current stamp, even within one
+        // millisecond, so a second save with the old `expectedUpdatedAt`
+        // always conflicts.
+        const updatedAt = new Date(
+          Math.max(Date.parse(now), Date.parse(issue.updatedAt) + 1),
+        ).toISOString();
         const bump = (values: Partial<typeof issues.$inferInsert>) =>
           tx
             .update(issues)
-            .set({ ...values, updatedAt: now })
+            .set({ ...values, updatedAt })
             .where(eq(issues.id, issue.id))
             .returning()
             .get();

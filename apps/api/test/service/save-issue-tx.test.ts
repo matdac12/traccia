@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activity, comments, issues } from "../../src/db/schema.js";
 import { createCommentTx } from "../../src/service/comments.js";
 import type { Tx } from "../../src/service/context.js";
+import type { IssueUpdateHook } from "../../src/service/issues.js";
+import { detachLabels, listIssueLabels } from "../../src/service/labels.js";
 import {
   loadRelations,
   patchBlockersTx,
@@ -18,6 +20,73 @@ function setup() {
     s.db.transaction(fn, { behavior: "immediate" });
   return { ...s, project, create, write };
 }
+
+describe("issues.update with a frozen clock", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T10:00:00.000Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("always advances updatedAt, so a second save with the old expectedUpdatedAt conflicts", () => {
+    const { create, services } = setup();
+    const issue = create();
+    const commentHook: IssueUpdateHook = (tx, i, by) => {
+      createCommentTx(tx, by, i.id, { body: "note" });
+      return true;
+    };
+    const first = services.issues.update(
+      "agent",
+      issue.id,
+      { expectedUpdatedAt: issue.updatedAt },
+      commentHook,
+    );
+    expect(first.updatedAt > issue.updatedAt).toBe(true);
+    expect(
+      code(() =>
+        services.issues.update(
+          "agent",
+          issue.id,
+          { expectedUpdatedAt: issue.updatedAt },
+          commentHook,
+        ),
+      ),
+    ).toBe("conflict");
+
+    // Plain field edits too.
+    const renamed = services.issues.update("agent", issue.id, {
+      title: "A",
+      expectedUpdatedAt: first.updatedAt,
+    });
+    expect(renamed.updatedAt > first.updatedAt).toBe(true);
+    expect(
+      code(() =>
+        services.issues.update("agent", issue.id, {
+          title: "B",
+          expectedUpdatedAt: first.updatedAt,
+        }),
+      ),
+    ).toBe("conflict");
+  });
+});
+
+describe("detachLabels after a project move", () => {
+  it("removes a label of the old project that is still attached", () => {
+    const { create, services, project, db } = setup();
+    const other = services.projects.create("you", { name: "Q" });
+    services.labels.create({ name: "p-only", project: project.id });
+    const issue = create();
+    services.issues.update("agent", issue.id, { labels: ["p-only"] });
+    services.issues.update("agent", issue.id, { project: other.id });
+    services.issues.update(
+      "agent",
+      issue.id,
+      {},
+      (tx, i, by) => detachLabels(tx, by, i.id, ["p-only"]).length > 0,
+    );
+    expect(listIssueLabels(db, issue.id)).toEqual([]);
+  });
+});
 
 describe("createCommentTx", () => {
   it("writes the comment, its activity and search row in the caller's transaction", () => {
