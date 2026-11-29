@@ -11,7 +11,7 @@ Failures come back as an `isError` result with a message you can act on. Success
 A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.
 
 - `/mcp` or `/mcp?profile=full`: all 32 tools.
-- `/mcp?profile=worker`: `worker` (21 tools), the read-only tools plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. No deletes, no `restore`, no project, milestone or label writes.
+- `/mcp?profile=worker`: `worker` (21 tools), the read-only tools plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. Not served: `delete_issue`, `delete_comment`, `delete_attachment`, `delete_memory`, `delete_document`, `save_project`, `delete_project`, `save_milestone`, `delete_milestone`, `save_issue_label`, `restore`.
 - `/mcp?profile=readonly`: `readonly` (14 tools), only the tools that change nothing.
 
 Each tool below names the profiles that serve it.
@@ -157,7 +157,7 @@ Create up to 25 issues atomically (all or none), with labels, relations and an o
 | --- | --- | --- | --- |
 | `items` | object[] | yes |  |
 
-**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`; repeats count once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.
+**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.
 
 **Profiles:** full, worker
 

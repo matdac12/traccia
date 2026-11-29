@@ -59,9 +59,9 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
 };
 
 /**
- * Spec §2.3 `readonly`: the 14 tools with `readOnlyHint: true`. Spelled out
- * (not derived from the annotations) so a new read tool lands in this
- * profile only by a deliberate edit here.
+ * Spec §2.3 `readonly`: the 14 tools with `readOnlyHint: true`. The server
+ * admits every such tool on its own; spelling the list out makes a new read
+ * tool fail these tests until it is added here on purpose.
  */
 const READONLY_TOOLS = [
   "get_attachment",

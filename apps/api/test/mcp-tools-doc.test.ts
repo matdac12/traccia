@@ -30,6 +30,14 @@ it("documents the profiles with their real tool counts", async () => {
   expect(doc).toContain("`readonly` (14 tools)");
 });
 
+it("lists the tools worker leaves out, from the real profiles", async () => {
+  const doc = await generateToolDocs();
+  const worker = doc.split("\n").find((l) => l.includes("profile=worker"));
+  expect(worker).toContain(
+    "Not served: `delete_issue`, `delete_comment`, `delete_attachment`, `delete_memory`, `delete_document`, `save_project`, `delete_project`, `save_milestone`, `delete_milestone`, `save_issue_label`, `restore`.",
+  );
+});
+
 it("names the profiles that serve each tool", async () => {
   const doc = await generateToolDocs();
   const section = (name: string) =>

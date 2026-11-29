@@ -180,10 +180,10 @@ Every tool definition the server lists costs the agent context. A `profile` quer
 | URL | Tools |
 | --- | --- |
 | `https://<your-tailnet-host>/mcp` or `.../mcp?profile=full` | All tools (the default). |
-| `https://<your-tailnet-host>/mcp?profile=worker` | Every read tool plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. No deletes, no `restore`, no project, milestone or label writes. |
+| `https://<your-tailnet-host>/mcp?profile=worker` | Every read tool plus the everyday writes to issues, comments, attachments, memories and documents. |
 | `https://<your-tailnet-host>/mcp?profile=readonly` | Only the tools that change nothing. |
 
-Put the full URL, query included, wherever the configs above take the endpoint: the `claude mcp add` argument or `url` in `.mcp.json`, `url` in Codex's `config.toml`, `url` in OpenCode's `opencode.json`. A profile changes only the tool list. The token and its actor work the same way. A tool outside the profile does not exist for that connection, so an agent that needs a delete or a project edit needs the default URL. An unknown profile is refused with `400 validation_error`. [mcp-tools.md](mcp-tools.md#profiles) lists the profiles that serve each tool.
+Put the full URL, query included, wherever the configs above take the endpoint: the `claude mcp add` argument or `url` in `.mcp.json`, `url` in Codex's `config.toml`, `url` in OpenCode's `opencode.json`. A profile changes only the tool list. The token and its actor work the same way. A tool outside the profile does not exist for that connection, so an agent that needs a delete or a project edit needs the default URL. An unknown profile is refused with `400 validation_error`. [mcp-tools.md](mcp-tools.md#profiles) lists the exact tools in each profile, generated from the server.
 
 ## Optional: connect through a claude.ai custom connector
 

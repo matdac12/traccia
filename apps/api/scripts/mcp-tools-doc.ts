@@ -22,7 +22,7 @@ export const RETURNS: Record<string, string> = {
   delete_issue:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   batch_create_issues:
-    "`{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`; repeats count once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.",
+    "`{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.",
   get_issues:
     "`{ items, notFound? }`. Each item has the `get_issue` shape for the requested `include` sections (default `relations` and `children`). Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.",
   list_comments:
@@ -91,6 +91,7 @@ export async function listTools(profile: McpProfile = "full"): Promise<Tool[]> {
     return (await client.listTools()).tools;
   } finally {
     await client.close();
+    await server.close();
   }
 }
 
@@ -157,7 +158,7 @@ export function renderToolDocs(tools: Tool[], profiles: ProfileTools): string {
     "A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.",
     "",
     `- \`/mcp\` or \`/mcp?profile=full\`: all ${profiles.full.length} tools.`,
-    `- \`/mcp?profile=worker\`: \`worker\` (${profiles.worker.length} tools), the read-only tools plus the everyday writes: ${inlineList(profiles.worker.filter((n) => !profiles.readonly.includes(n)))}. No deletes, no \`restore\`, no project, milestone or label writes.`,
+    `- \`/mcp?profile=worker\`: \`worker\` (${profiles.worker.length} tools), the read-only tools plus the everyday writes: ${inlineList(profiles.worker.filter((n) => !profiles.readonly.includes(n)))}. Not served: ${inlineList(profiles.full.filter((n) => !profiles.worker.includes(n)))}.`,
     `- \`/mcp?profile=readonly\`: \`readonly\` (${profiles.readonly.length} tools), only the tools that change nothing.`,
     "",
     "Each tool below names the profiles that serve it.",
