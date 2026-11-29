@@ -126,6 +126,64 @@ export function statusTimestamps(
  */
 export type IssueUpdateHook = (tx: Tx, issue: Issue, actor: Actor) => boolean;
 
+/** Inserts one issue (search row, `issue_created` activity) in the caller's transaction. */
+function insertIssueTx(
+  tx: Tx,
+  actor: Actor,
+  data: ReturnType<typeof createIssueInputSchema.parse>,
+): Issue {
+  const project = resolveProject(tx, data.project);
+  if (data.milestoneId) {
+    assertMilestoneInProject(tx, data.milestoneId, project.id);
+  }
+  const parent = data.parentId ? resolveIssue(tx, data.parentId) : null;
+  if (parent) assertValidParent(tx, null, parent, project.id);
+  const status = data.status ?? "backlog";
+  const now = nowIso();
+  const number = allocateIssueNumber(tx, project.key);
+  const issue = tx
+    .insert(issues)
+    .values({
+      id: newId(),
+      projectId: project.id,
+      key: project.key,
+      number,
+      identifier: `${project.key}-${number}`,
+      title: data.title,
+      description: data.description ?? "",
+      status,
+      priority: data.priority ?? 0,
+      estimate: data.estimate ?? null,
+      assignee: data.assignee ?? null,
+      milestoneId: data.milestoneId ?? null,
+      parentId: parent?.id ?? null,
+      sortOrder: data.sortOrder ?? 0,
+      createdBy: actor,
+      createdAt: now,
+      updatedAt: now,
+      ...statusTimestamps(
+        status,
+        { startedAt: null, completedAt: null, canceledAt: null },
+        now,
+      ),
+    })
+    .returning()
+    .get();
+  indexIssue(tx, issue);
+  recordActivity(
+    tx,
+    issue.id,
+    actor,
+    "issue_created",
+    { identifier: issue.identifier },
+    now,
+  );
+  return issue;
+}
+
+/** Creates one issue inside a `createMany` transaction, as `actor`. */
+export type CreateInBatch = (input: CreateIssueInput) => Issue;
+
 export function createIssuesService(ctx: ServiceContext) {
   return {
     /** `hook` writes labels, relations or a comment in the same transaction; if it throws, no issue is created. */
@@ -136,55 +194,24 @@ export function createIssuesService(ctx: ServiceContext) {
     ): Issue {
       const data = parseInput(createIssueInputSchema, input);
       return ctx.write((tx) => {
-        const project = resolveProject(tx, data.project);
-        if (data.milestoneId) {
-          assertMilestoneInProject(tx, data.milestoneId, project.id);
-        }
-        const parent = data.parentId ? resolveIssue(tx, data.parentId) : null;
-        if (parent) assertValidParent(tx, null, parent, project.id);
-        const status = data.status ?? "backlog";
-        const now = nowIso();
-        const number = allocateIssueNumber(tx, project.key);
-        const issue = tx
-          .insert(issues)
-          .values({
-            id: newId(),
-            projectId: project.id,
-            key: project.key,
-            number,
-            identifier: `${project.key}-${number}`,
-            title: data.title,
-            description: data.description ?? "",
-            status,
-            priority: data.priority ?? 0,
-            estimate: data.estimate ?? null,
-            assignee: data.assignee ?? null,
-            milestoneId: data.milestoneId ?? null,
-            parentId: parent?.id ?? null,
-            sortOrder: data.sortOrder ?? 0,
-            createdBy: actor,
-            createdAt: now,
-            updatedAt: now,
-            ...statusTimestamps(
-              status,
-              { startedAt: null, completedAt: null, canceledAt: null },
-              now,
-            ),
-          })
-          .returning()
-          .get();
-        indexIssue(tx, issue);
-        recordActivity(
-          tx,
-          issue.id,
-          actor,
-          "issue_created",
-          { identifier: issue.identifier },
-          now,
-        );
+        const issue = insertIssueTx(tx, actor, data);
         hook?.(tx, issue, actor);
         return issue;
       });
+    },
+
+    /**
+     * Runs `fn` in one write transaction, where `create` inserts an issue
+     * exactly like `create` does, and `tx` lets `fn` attach labels,
+     * relations or comments to them. If `fn` throws, nothing is kept: no
+     * issue, no row of any kind, and no identifier number is used up.
+     */
+    createMany<T>(actor: Actor, fn: (tx: Tx, create: CreateInBatch) => T): T {
+      return ctx.write((tx) =>
+        fn(tx, (input) =>
+          insertIssueTx(tx, actor, parseInput(createIssueInputSchema, input)),
+        ),
+      );
     },
 
     get(ref: string, include: IssueInclude[] = []): IssueDetail {

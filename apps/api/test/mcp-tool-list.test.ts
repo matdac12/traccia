@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createToken } from "../src/service/tokens.js";
 import { createTestApp } from "./helpers/test-app.js";
 
-/** Spec Appendix A.8: the 29 tools. */
+/** Spec Appendix A.8: the 29 tools, plus the two batch tools (agent-first MCP §5). */
 const SPEC_TOOLS = [
+  "batch_create_issues",
+  "get_issues",
   "list_projects",
   "get_project",
   "save_project",
@@ -53,9 +55,10 @@ const WHOAMI = "whoami";
  * TRC-197 added explicit annotations on every tool, 16814 -> 19959;
  * TRC-199 added memory supersededBy/includeSuperseded, 20279 -> 20535;
  * TRC-200 added save_issue `comment` and the eight add/remove set fields, 20535 -> 21248;
- * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890).
+ * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890;
+ * TRC-202 added batch_create_issues and get_issues, 21890 -> 24286).
  */
-const SIZE_BASELINE_BYTES = 21890;
+const SIZE_BASELINE_BYTES = 24286;
 const MAX_TOOLS_LIST_BYTES = Math.ceil(SIZE_BASELINE_BYTES * 1.03);
 
 let server: ReturnType<typeof serve> | undefined;

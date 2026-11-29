@@ -1,5 +1,6 @@
 import {
   type Actor,
+  type IssueInclude,
   mcpPaginationShape,
   PURGE_NOTE,
   ServiceError,
@@ -11,7 +12,11 @@ import { canPurge } from "../../auth/permissions.js";
 import type { Db } from "../../db/connection.js";
 import { milestones } from "../../db/schema.js";
 import { createCommentTx } from "../../service/comments.js";
-import { type IssueUpdateHook, resolveIssue } from "../../service/issues.js";
+import {
+  type IssueDetail,
+  type IssueUpdateHook,
+  resolveIssue,
+} from "../../service/issues.js";
 import { attachLabels, detachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
@@ -41,18 +46,18 @@ import {
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
-const STATUS_HELP =
+export const STATUS_HELP =
   "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok).";
 const PRIORITY_HELP = "0/none, 1/urgent, 2/high, 3/medium, 4/low.";
 
 const status = z.string();
-const priority = z
+export const priority = z
   .union([z.number().int(), z.string()])
   .describe(PRIORITY_HELP);
 const oneOrMany = <T extends z.ZodType>(t: T) => z.union([t, z.array(t)]);
 const refs = z.array(z.string()).optional();
 
-const INCLUDES = [
+export const INCLUDES = [
   "comments",
   "attachments",
   "activity",
@@ -61,7 +66,11 @@ const INCLUDES = [
 ] as const;
 
 /** Milestone by name or id inside one project; the error lists what exists. */
-function resolveMilestoneRef(db: Db, projectId: string, ref: string): string {
+export function resolveMilestoneRef(
+  db: Db,
+  projectId: string,
+  ref: string,
+): string {
   const rows = db
     .select()
     .from(milestones)
@@ -225,51 +234,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       runLogged(ctx, "get_issue", () => {
         const issue = services.issues.get(id, include);
         const refs = loadRefs(db, [issue, ...issue.children]);
-        const withAttachments = attachmentsByComment(db, issue.id);
-        const flat = issue.comments.flatMap(({ replies, ...top }) => [
-          top,
-          ...replies,
-        ]);
-        const base = compactIssue(issue, refs);
-        // Full text replaces the list snippet.
-        const { descriptionSnippet: _s, ...item } = base;
-        return toolResult(
-          compactObject({
-            ...item,
-            description: issue.description,
-            createdBy: issue.createdBy,
-            createdAt: issue.createdAt,
-            startedAt: issue.startedAt,
-            completedAt: issue.completedAt,
-            canceledAt: issue.canceledAt,
-            comments: include.includes("comments")
-              ? flat.map((c) =>
-                  presentComment(c, withAttachments.get(c.id) ?? []),
-                )
-              : undefined,
-            attachments: include.includes("attachments")
-              ? issue.attachments.map(presentAttachment)
-              : undefined,
-            children: include.includes("children")
-              ? issue.children.map((c) => compactIssue(c, refs))
-              : undefined,
-            relations: include.includes("relations")
-              ? {
-                  blockedBy: issue.relations.blockedBy.map(relationItem),
-                  blocks: issue.relations.blocks.map(relationItem),
-                  related: issue.relations.related.map(relationItem),
-                }
-              : undefined,
-            activity: include.includes("activity")
-              ? issue.activity.map((a) => ({
-                  type: a.type,
-                  actor: a.actor,
-                  data: JSON.parse(a.data) as unknown,
-                  createdAt: a.createdAt,
-                }))
-              : undefined,
-          }),
-        );
+        return toolResult(presentIssueDetail(db, issue, include, refs));
       }),
   );
 
@@ -545,10 +510,65 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   );
 }
 
-function relationItem(r: {
+export function relationItem(r: {
   identifier: string;
   title: string;
   status: string;
 }) {
   return { identifier: r.identifier, title: r.title, status: r.status };
+}
+
+/**
+ * The `get_issue` item: the compact issue with the full description, plus
+ * the requested `include` sections. `refs` must cover the issue and its
+ * children (`get_issues` loads them once for the whole batch).
+ */
+export function presentIssueDetail(
+  db: Db,
+  issue: IssueDetail,
+  include: readonly IssueInclude[],
+  refs: ReturnType<typeof loadRefs>,
+) {
+  const withAttachments = include.includes("comments")
+    ? attachmentsByComment(db, issue.id)
+    : new Map();
+  const flat = issue.comments.flatMap(({ replies, ...top }) => [
+    top,
+    ...replies,
+  ]);
+  // Full text replaces the list snippet.
+  const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
+  return compactObject({
+    ...item,
+    description: issue.description,
+    createdBy: issue.createdBy,
+    createdAt: issue.createdAt,
+    startedAt: issue.startedAt,
+    completedAt: issue.completedAt,
+    canceledAt: issue.canceledAt,
+    comments: include.includes("comments")
+      ? flat.map((c) => presentComment(c, withAttachments.get(c.id) ?? []))
+      : undefined,
+    attachments: include.includes("attachments")
+      ? issue.attachments.map(presentAttachment)
+      : undefined,
+    children: include.includes("children")
+      ? issue.children.map((c) => compactIssue(c, refs))
+      : undefined,
+    relations: include.includes("relations")
+      ? {
+          blockedBy: issue.relations.blockedBy.map(relationItem),
+          blocks: issue.relations.blocks.map(relationItem),
+          related: issue.relations.related.map(relationItem),
+        }
+      : undefined,
+    activity: include.includes("activity")
+      ? issue.activity.map((a) => ({
+          type: a.type,
+          actor: a.actor,
+          data: JSON.parse(a.data) as unknown,
+          createdAt: a.createdAt,
+        }))
+      : undefined,
+  });
 }

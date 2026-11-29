@@ -22,14 +22,12 @@ const CREATE = {
 const IDEMPOTENT_WRITE = { ...CREATE, idempotentHint: true };
 const DELETE = { ...CREATE, destructiveHint: true };
 
-/**
- * Spec §2.1, restricted to the tools registered today. `get_issues` and
- * `batch_create_issues` join the read and create rows when they ship.
- */
+/** Spec §2.1: every registered tool. */
 const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   whoami: READ,
   list_issues: READ,
   get_issue: READ,
+  get_issues: READ,
   list_comments: READ,
   get_attachment: READ,
   list_memories: READ,
@@ -41,6 +39,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   list_milestones: READ,
   list_issue_labels: READ,
   save_issue: CREATE,
+  batch_create_issues: CREATE,
   save_comment: CREATE,
   create_attachment: CREATE,
   save_memory: CREATE,
@@ -68,6 +67,7 @@ const READONLY_TOOLS = Object.keys(EXPECTED_ANNOTATIONS)
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "save_issue",
+  "batch_create_issues",
   "save_comment",
   "create_attachment",
   "save_memory",
