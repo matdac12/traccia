@@ -159,23 +159,33 @@ function isStorageKeyReferenced(db: DbHandle, key: string): boolean {
  * Waits until a stream that opens its file lazily (`fs.ReadStream`, as
  * `LocalDiskStorage.get` returns) has a descriptor, so a file deleted after
  * `get()` checked it shows up here as `StorageNotFoundError` instead of as a
- * stream error mid-read. Other streams are returned to as they are.
+ * stream error mid-read. Other streams are returned to as they are. Settles
+ * on `ready`, `error` or `close`, so a stream closed before it opened fails
+ * instead of waiting forever.
  */
 async function whenOpen(stream: Readable): Promise<void> {
+  const closed = () =>
+    new Error("Stored file stream closed before it could be read");
+  if (stream.destroyed || stream.closed) throw closed();
   if (!(stream as { pending?: boolean }).pending) return;
   await new Promise<void>((resolve, reject) => {
-    const onReady = () => {
-      stream.off("error", onError);
-      resolve();
-    };
-    const onError = (err: NodeJS.ErrnoException) => {
+    const settle = (finish: () => void) => {
       stream.off("ready", onReady);
-      reject(
-        err.code === "ENOENT" ? new StorageNotFoundError(err.message) : err,
-      );
+      stream.off("error", onError);
+      stream.off("close", onClose);
+      finish();
     };
+    const onReady = () => settle(resolve);
+    const onError = (err: NodeJS.ErrnoException) =>
+      settle(() =>
+        reject(
+          err.code === "ENOENT" ? new StorageNotFoundError(err.message) : err,
+        ),
+      );
+    const onClose = () => settle(() => reject(closed()));
     stream.once("ready", onReady);
     stream.once("error", onError);
+    stream.once("close", onClose);
   });
 }
 

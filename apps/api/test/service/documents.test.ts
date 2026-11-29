@@ -2,7 +2,7 @@ import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { documents } from "../../src/db/schema.js";
@@ -324,19 +324,25 @@ describe("documents: in-place text content", () => {
       title: "T",
     });
     // The attachments service records whatever storageKey it is given.
-    const att = services.attachments.create("agent", issue.id, {
-      filename: "a.md",
-      mimeType: "text/markdown",
-      sizeBytes: 2,
-      sha256: d.sha256,
-      storageKey: oldKey,
-    });
+    const attachTo = (storageKey: string) =>
+      services.attachments.create("agent", issue.id, {
+        filename: "a.md",
+        mimeType: "text/markdown",
+        sizeBytes: 2,
+        sha256: services.documents.get(d.id).sha256,
+        storageKey,
+      });
+    attachTo(oldKey);
     await services.documents.update(d.id, { content: "v2" });
     expect(read(dir, oldKey)).toBe("v1");
 
-    services.trash.softDelete("you", "attachment", att.id);
+    // A soft-deleted attachment on the key this update retires keeps it too.
+    const v2Key = services.documents.getRecord(d.id).storageKey;
+    const gone = attachTo(v2Key);
+    services.trash.softDelete("you", "attachment", gone.id);
     await services.documents.update(d.id, { content: "v3" });
-    expect(read(dir, oldKey)).toBe("v1");
+    expect(services.documents.getRecord(d.id).storageKey).not.toBe(v2Key);
+    expect(read(dir, v2Key)).toBe("v2");
   });
 
   it("every update stamps a strictly later updatedAt, so a reused token conflicts", async () => {
@@ -470,6 +476,47 @@ describe("documents: in-place text content", () => {
     for await (const c of file.stream) chunks.push(c as Buffer);
     expect(Buffer.concat(chunks).toString("utf8")).toBe("v2");
   });
+
+  it.each([
+    [
+      "an fs stream destroyed before it opened",
+      (file: string) => {
+        const s = createReadStream(file);
+        s.destroy();
+        return s;
+      },
+    ],
+    [
+      "a closed stream that still reports pending",
+      () => {
+        // Will never emit "ready": a ready-wait alone would hang forever.
+        const s = Object.assign(new PassThrough(), { pending: true });
+        s.destroy();
+        return s;
+      },
+    ],
+  ])(
+    "openFile settles, never hangs, on %s",
+    async (_, deadStream) => {
+      const { make, services } = await setup({
+        wrapStorage: (inner, dir) => ({
+          put: (k, d, m) => inner.put(k, d, m),
+          delete: (k) => inner.delete(k),
+          get: async (k) => {
+            const { stream, size } = await inner.get(k);
+            stream.destroy();
+            return {
+              stream: deadStream(path.join(dir, ...k.split("/"))),
+              size,
+            };
+          },
+        }),
+      });
+      const d = await make("a.md", "v1");
+      await expect(services.documents.openFile(d.id)).rejects.toThrow(/closed/);
+    },
+    2000,
+  );
 
   it("openFile still reports a genuinely missing file", async () => {
     const { make, services, dir } = await setup();
