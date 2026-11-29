@@ -32,7 +32,7 @@ export type AttachmentToolDeps = {
   fetchSource: SourceFetcher;
 };
 
-const IMAGE_TYPES = new Set([
+export const IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
