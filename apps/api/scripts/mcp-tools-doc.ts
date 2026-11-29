@@ -34,7 +34,7 @@ export const RETURNS: Record<string, string> = {
   list_projects:
     "`{ items, nextCursor? }`. Each project: `id`, `key`, `name`, `status`, `issueCounts` (per status), `deleted`.",
   get_project:
-    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt` and `milestones` with progress and full `description`.",
+    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`.",
   save_project:
     "The saved project: `id`, `key`, `name`, `status`, `description`.",
   delete_project:
