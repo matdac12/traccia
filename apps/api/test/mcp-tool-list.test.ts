@@ -58,9 +58,17 @@ const WHOAMI = "whoami";
  * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890;
  * TRC-202 added batch_create_issues and get_issues, 21890 -> 24371;
  * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658).
+ *
+ * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
+ * the same way (TRC-204). They catch description growth within a profile;
+ * the exact tool sets are pinned in mcp-profiles.test.ts.
  */
-const SIZE_BASELINE_BYTES = 24658;
-const MAX_TOOLS_LIST_BYTES = Math.ceil(SIZE_BASELINE_BYTES * 1.03);
+const SIZE_BASELINE_BYTES = {
+  full: 24658,
+  worker: 18438,
+  readonly: 10017,
+} as const;
+const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
 let server: ReturnType<typeof serve> | undefined;
 let client: Client | undefined;
@@ -104,36 +112,44 @@ describe("MCP tool list", () => {
     );
   });
 
-  it("stays within the context size budget", async () => {
-    const t = createTestApp();
-    const { token } = createToken(t.db, { name: "agent", actor: "agent" });
-    const post = (body: unknown) =>
-      t.app.request("/mcp", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-      });
-    await post({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: "size", version: "0" },
-      },
-    });
-    const text = await (
-      await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    ).text();
-    const size = Buffer.byteLength(text);
-    expect(
-      size,
-      `tools/list is ${size} bytes; baseline ${SIZE_BASELINE_BYTES}. Trim descriptions or bump SIZE_BASELINE_BYTES deliberately.`,
-    ).toBeLessThanOrEqual(MAX_TOOLS_LIST_BYTES);
+  it("registers 32 tools in total", async () => {
+    expect(await listTools()).toHaveLength(32);
   });
+
+  it.each(Object.entries(SIZE_BASELINE_BYTES))(
+    "stays within the context size budget for profile=%s",
+    async (profile, baseline) => {
+      const t = createTestApp();
+      const { token } = createToken(t.db, { name: "agent", actor: "agent" });
+      const query = profile === "full" ? "" : `?profile=${profile}`;
+      const post = (body: unknown) =>
+        t.app.request(`/mcp${query}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        });
+      await post({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "size", version: "0" },
+        },
+      });
+      const text = await (
+        await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+      ).text();
+      const size = Buffer.byteLength(text);
+      expect(
+        size,
+        `tools/list (profile=${profile}) is ${size} bytes; baseline ${baseline}. Trim descriptions or bump SIZE_BASELINE_BYTES.${profile} deliberately.`,
+      ).toBeLessThanOrEqual(maxBytes(baseline));
+    },
+  );
 });

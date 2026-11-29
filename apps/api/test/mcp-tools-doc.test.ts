@@ -22,3 +22,21 @@ it("documents every tool with its arguments", async () => {
   expect(doc).toContain("## save_issue");
   expect(doc).toContain("| `title` |");
 });
+
+it("documents the profiles with their real tool counts", async () => {
+  const doc = await generateToolDocs();
+  expect(doc).toContain("`/mcp?profile=full`");
+  expect(doc).toContain("`worker` (21 tools)");
+  expect(doc).toContain("`readonly` (14 tools)");
+});
+
+it("names the profiles that serve each tool", async () => {
+  const doc = await generateToolDocs();
+  const section = (name: string) =>
+    doc.split(`## ${name}\n`)[1]?.split("\n## ")[0] ?? "";
+  expect(section("get_issue")).toContain(
+    "**Profiles:** full, worker, readonly",
+  );
+  expect(section("save_issue")).toContain("**Profiles:** full, worker\n");
+  expect(section("delete_issue")).toContain("**Profiles:** full\n");
+});
