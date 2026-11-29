@@ -1,4 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createServices } from "../src/service/index.js";
+import { LocalDiskStorage } from "../src/storage/index.js";
 import { call, startMcp } from "./helpers/mcp-client.js";
 
 let app: Awaited<ReturnType<typeof startMcp>>;
@@ -196,6 +201,181 @@ describe("project tools", () => {
     });
     expect(purged.isError).toBe(false);
     expect(app.services.projects.list({ includeDeleted: true })).toEqual([]);
+  });
+});
+
+describe("get_project briefing", () => {
+  let dataDir: string | undefined;
+  afterEach(async () => {
+    if (dataDir) await rm(dataDir, { recursive: true, force: true });
+  });
+
+  async function briefingSetup() {
+    dataDir = await mkdtemp(path.join(tmpdir(), "mcp-briefing-"));
+    const { agent } = await setup({ DATA_DIR: dataDir });
+    // Wired like the MCP tools, with file storage (app.services has none).
+    const s = createServices({
+      db: app.db,
+      defaultIssueKey: app.config.defaultIssueKey,
+      allowAgentPurge: app.config.allowAgentPurge,
+      storage: new LocalDiskStorage(
+        path.join(app.config.dataDir, "attachments"),
+      ),
+    });
+    const project = s.projects.create("you", { name: "Alpha" });
+    const other = s.projects.create("you", { name: "Beta", key: "BET" });
+    s.milestones.create("agent", project.id, { name: "M1" });
+    const memory = (title: string, extra: Record<string, unknown> = {}) =>
+      s.memories.save("agent", { project: project.id, title, ...extra });
+    const document = (filename: string, description?: string, ref = "Alpha") =>
+      s.documents.create("agent", ref, {
+        filename,
+        mimeType: "text/markdown",
+        description,
+        content: Buffer.from(`# ${filename}`),
+      });
+    return { agent, s, project, other, memory, document };
+  }
+
+  it("returns milestones, active memories and documents by default as index items", async () => {
+    const { agent, s, other, memory, document } = await briefingSetup();
+    const kept = memory("Deploy notes", { tags: ["ops"], body: "long body" });
+    const old = memory("Old rule");
+    memory("New rule");
+    s.memories.save("agent", { id: old.id, supersededBy: kept.id });
+    const trashed = memory("Trashed");
+    s.memories.delete("agent", trashed.id);
+    // A replacement that is itself deleted no longer hides the old memory.
+    const revived = memory("Revived");
+    const gone = memory("Gone replacement");
+    s.memories.save("agent", { id: revived.id, supersededBy: gone.id });
+    s.memories.delete("agent", gone.id);
+    s.memories.save("agent", { project: other.id, title: "Other project" });
+    const spec = await document("spec.md", "The spec");
+    const deletedDoc = await document("old.md");
+    s.documents.delete("agent", deletedDoc.id);
+    await document("elsewhere.md", undefined, "Beta");
+
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    expect(got.isError).toBe(false);
+    expect(got.data.milestones).toEqual([
+      expect.objectContaining({ name: "M1" }),
+    ]);
+    expect(
+      got.data.memories.map((m: { title: string }) => m.title).sort(),
+    ).toEqual(["Deploy notes", "New rule", "Revived"]);
+    const deploy = got.data.memories.find(
+      (m: { id: string }) => m.id === kept.id,
+    );
+    expect(deploy).toEqual({
+      id: kept.id,
+      title: "Deploy notes",
+      tags: ["ops"],
+      updatedAt: expect.any(String),
+    });
+    expect(got.data.documents).toEqual([
+      {
+        id: spec.id,
+        filename: "spec.md",
+        mimeType: "text/markdown",
+        sizeBytes: spec.sizeBytes,
+        description: "The spec",
+        updatedAt: spec.updatedAt,
+      },
+    ]);
+  });
+
+  it("include picks sections and wins over includeMilestones", async () => {
+    const { agent, memory, document } = await briefingSetup();
+    memory("A memory");
+    await document("a.md");
+
+    const onlyMilestones = await call(agent, "get_project", {
+      project: "Alpha",
+      include: ["milestones"],
+    });
+    expect(onlyMilestones.data.milestones).toHaveLength(1);
+    expect(onlyMilestones.data.memories).toBeUndefined();
+    expect(onlyMilestones.data.documents).toBeUndefined();
+
+    const onlyMemories = await call(agent, "get_project", {
+      project: "Alpha",
+      include: ["memories"],
+      includeMilestones: true,
+    });
+    expect(onlyMemories.data.milestones).toBeUndefined();
+    expect(onlyMemories.data.memories).toHaveLength(1);
+    expect(onlyMemories.data.documents).toBeUndefined();
+
+    const none = await call(agent, "get_project", {
+      project: "Alpha",
+      include: [],
+    });
+    expect(none.data.milestones).toBeUndefined();
+    expect(none.data.memories).toBeUndefined();
+    expect(none.data.documents).toBeUndefined();
+  });
+
+  it("includeMilestones false without include drops only milestones", async () => {
+    const { agent, memory, document } = await briefingSetup();
+    memory("A memory");
+    await document("a.md");
+    const got = await call(agent, "get_project", {
+      project: "Alpha",
+      includeMilestones: false,
+    });
+    expect(got.data.milestones).toBeUndefined();
+    expect(got.data.memories).toHaveLength(1);
+    expect(got.data.documents).toHaveLength(1);
+  });
+
+  it("omits memories and documents when the project has none", async () => {
+    const { agent } = await briefingSetup();
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    expect(got.isError).toBe(false);
+    expect(got.data.milestones).toHaveLength(1);
+    expect("memories" in got.data).toBe(false);
+    expect("documents" in got.data).toBe(false);
+  });
+
+  it("caps each list at the 50 most recently updated items", async () => {
+    const { agent, s, memory, document } = await briefingSetup();
+    const made = [];
+    for (let i = 0; i < 55; i++) made.push(memory(`Memory ${i}`));
+    for (let i = 0; i < 55; i++) await document(`doc-${i}.md`);
+    // Touching the oldest memory moves it to the front.
+    s.memories.save("agent", { id: made[0]?.id ?? "", body: "touched" });
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    expect(got.data.memories).toHaveLength(50);
+    expect(got.data.documents).toHaveLength(50);
+    expect(got.data.memories[0].id).toBe(made[0]?.id);
+  });
+
+  it("keeps a typical briefing compact", async () => {
+    const { agent, s, project, memory, document } = await briefingSetup();
+    // A typical project: a few milestones with rules, ~15 memories, ~8 documents.
+    for (let i = 2; i <= 4; i++) {
+      s.milestones.create("agent", project.id, {
+        name: `M${i}`,
+        description: "Rules: one PR per issue; run the checks before review.",
+      });
+    }
+    for (let i = 0; i < 15; i++) {
+      memory(`How we handle topic number ${i}`, {
+        tags: ["process", "deploy"],
+        body: "A long memory body that must not appear in the briefing. ".repeat(
+          20,
+        ),
+      });
+    }
+    for (let i = 0; i < 8; i++) {
+      await document(`design-note-${i}.md`, "A short description of the doc");
+    }
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    expect(got.text).not.toContain("must not appear");
+    const size = Buffer.byteLength(got.text);
+    // Measured at 4581 bytes (about 1.1k tokens); the budget allows ~20% drift.
+    expect(size).toBeLessThan(5500);
   });
 });
 

@@ -362,14 +362,15 @@ List projects with issue counts per status.
 
 ## get_project
 
-Get a project with its description and milestones (with progress).
+Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `project` | string | yes | Project key, name or id. |
-| `includeMilestones` | boolean | no | Default true. |
+| `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
+| `includeMilestones` | boolean | no | Default true; ignored when include is given. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt` and `milestones` with progress and full `description`.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`.
 
 ## save_project
 

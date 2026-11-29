@@ -31,7 +31,14 @@ export const listProjectsToolShape = {
 
 export const getProjectToolShape = {
   project: projectRefSchema,
-  includeMilestones: z.boolean().optional().describe("Default true."),
+  include: z
+    .array(z.enum(["milestones", "memories", "documents"]))
+    .optional()
+    .describe("Default: milestones, memories, documents."),
+  includeMilestones: z
+    .boolean()
+    .optional()
+    .describe("Default true; ignored when include is given."),
 };
 
 export const saveProjectToolShape = {

@@ -22,6 +22,9 @@ import { milestoneView } from "./milestones.js";
 import { compactObject } from "./present.js";
 import { mcpServices } from "./services.js";
 
+/** Memories and documents per get_project section: the briefing stays compact. */
+const BRIEFING_LIMIT = 50;
+
 const projectView = (
   p: Project,
   issueCounts: Record<string, number> | undefined,
@@ -36,7 +39,8 @@ const projectView = (
   });
 
 export function registerProjectTools(server: McpServer, ctx: McpContext) {
-  const { projects, milestones, trash, stats } = mcpServices(ctx);
+  const { projects, milestones, memories, documents, trash, stats } =
+    mcpServices(ctx);
 
   defineTool(
     server,
@@ -74,26 +78,56 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     server,
     ctx,
     "get_project",
-    "Get a project with its description and milestones (with progress).",
+    "Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.",
     READ_ONLY,
     getProjectToolShape,
     (args) => {
       const p = resolveProjectRef(projects, args.project);
       const view = projectView(p, stats.issueCountsByProject([p.id]).get(p.id));
+      const include = new Set(
+        args.include ??
+          (args.includeMilestones === false
+            ? ["memories", "documents"]
+            : ["milestones", "memories", "documents"]),
+      );
       return compactObject({
         ...view,
         description: p.description,
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
-        milestones:
-          args.includeMilestones === false
-            ? undefined
-            : milestoneView(
-                stats,
-                milestones.list(p.id),
-                { [p.id]: p },
-                { withDescription: true },
-              ),
+        milestones: include.has("milestones")
+          ? milestoneView(
+              stats,
+              milestones.list(p.id),
+              { [p.id]: p },
+              { withDescription: true },
+            )
+          : undefined,
+        // Active = live and not superseded by a live memory (the list's own rule).
+        memories: include.has("memories")
+          ? memories
+              .list(p.id, { includeSuperseded: false, limit: BRIEFING_LIMIT })
+              .items.map((m) =>
+                compactObject({
+                  id: m.id,
+                  title: m.title,
+                  tags: m.tags,
+                  updatedAt: m.updatedAt,
+                }),
+              )
+          : undefined,
+        documents: include.has("documents")
+          ? documents.list(p.id, { limit: BRIEFING_LIMIT }).items.map((d) =>
+              compactObject({
+                id: d.id,
+                filename: d.filename,
+                mimeType: d.mimeType,
+                sizeBytes: d.sizeBytes,
+                description: d.description,
+                updatedAt: d.updatedAt,
+              }),
+            )
+          : undefined,
       });
     },
   );

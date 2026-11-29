@@ -579,7 +579,7 @@
   },
   {
     "name": "get_project",
-    "description": "Get a project with its description and milestones (with progress).",
+    "description": "Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -587,8 +587,20 @@
           "type": "string",
           "description": "Project key, name or id."
         },
+        "include": {
+          "description": "Default: milestones, memories, documents.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "milestones",
+              "memories",
+              "documents"
+            ]
+          }
+        },
         "includeMilestones": {
-          "description": "Default true.",
+          "description": "Default true; ignored when include is given.",
           "type": "boolean"
         }
       },
