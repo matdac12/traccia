@@ -111,7 +111,8 @@
             "required": [
               "project",
               "title"
-            ]
+            ],
+            "additionalProperties": false
           }
         }
       },

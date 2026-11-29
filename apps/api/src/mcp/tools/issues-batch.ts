@@ -30,30 +30,33 @@ export const MAX_BATCH_GET = 20;
 
 const issueRefs = z.array(z.string()).optional();
 
-const batchItem = z.object({
-  ref: z
-    .string()
-    .trim()
-    .min(1)
-    .optional()
-    .describe(
-      "Your key for this item, unique in the batch; other items' parentId, blockedBy, blocks, related may use it.",
-    ),
-  project: z.string().describe("Project key, name or id."),
-  title: z.string(),
-  description: z.string().optional(),
-  status: z.string().optional().describe(STATUS_HELP),
-  priority: priority.optional(),
-  estimate: z.number().int().min(0).nullable().optional(),
-  assignee: z.enum(["agent", "you"]).nullable().optional(),
-  milestone: z.string().nullable().optional(),
-  labels: issueRefs,
-  parentId: z.string().optional(),
-  blockedBy: issueRefs,
-  blocks: issueRefs,
-  related: issueRefs,
-  comment: z.string().trim().min(1).optional(),
-});
+const batchItem = z
+  .object({
+    ref: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        "Your key for this item, unique in the batch; other items' parentId, blockedBy, blocks, related may use it.",
+      ),
+    project: z.string().describe("Project key, name or id."),
+    title: z.string(),
+    description: z.string().optional(),
+    status: z.string().optional().describe(STATUS_HELP),
+    priority: priority.optional(),
+    estimate: z.number().int().min(0).nullable().optional(),
+    assignee: z.enum(["agent", "you"]).nullable().optional(),
+    milestone: z.string().nullable().optional(),
+    labels: issueRefs,
+    parentId: z.string().optional(),
+    blockedBy: issueRefs,
+    blocks: issueRefs,
+    related: issueRefs,
+    comment: z.string().trim().min(1).optional(),
+  })
+  // An unknown field (e.g. save_issue's addLabels) fails instead of vanishing.
+  .strict();
 type BatchItem = z.infer<typeof batchItem>;
 
 /** Items whose `ref` points at them, by ref. Duplicate refs are an error. */
@@ -93,7 +96,7 @@ function parentOrder(items: BatchItem[], byRef: Map<string, number>) {
       );
     }
     const parent = items[i]?.parentId;
-    const j = parent === undefined ? undefined : byRef.get(parent);
+    const j = parent === undefined ? undefined : byRef.get(parent.trim());
     if (j !== undefined) visit(j, [...path, i]);
     done.add(i);
     order.push(i);
@@ -157,7 +160,7 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
             const commentIds: Array<string | undefined> = [];
             /** A batch ref becomes its new issue's id; anything else is an existing issue. */
             const resolve = (ref: string) => {
-              const j = byRef.get(ref);
+              const j = byRef.get(ref.trim());
               const issue = j === undefined ? undefined : made[j];
               return issue ? issue.id : ref;
             };
@@ -247,24 +250,28 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
     },
     ({ ids, include = ["relations", "children"] }) =>
       runLogged(ctx, "get_issues", () => {
-        const seenRefs = new Set<string>();
+        // Keys are case-insensitive, but ULIDs only match as stored, so a
+        // miss does not mark its key seen: the right spelling may follow.
+        const foundKeys = new Set<string>();
+        const missedKeys = new Set<string>();
         const seenIds = new Set<string>();
         const found: IssueDetail[] = [];
         const notFound: string[] = [];
         for (const ref of ids) {
           const key = ref.toUpperCase();
-          if (seenRefs.has(key)) continue;
-          seenRefs.add(key);
+          if (foundKeys.has(key)) continue;
           let issue: IssueDetail;
           try {
             issue = services.issues.get(ref, include);
           } catch (err) {
             if (err instanceof ServiceError && err.code === "not_found") {
-              notFound.push(ref);
+              if (!missedKeys.has(key)) notFound.push(ref);
+              missedKeys.add(key);
               continue;
             }
             throw err;
           }
+          foundKeys.add(key);
           // An identifier and the ULID of the same issue count once.
           if (seenIds.has(issue.id)) continue;
           seenIds.add(issue.id);

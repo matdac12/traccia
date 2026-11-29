@@ -137,7 +137,7 @@ Create up to 25 issues atomically (all or none), with labels, relations and an o
 | --- | --- | --- | --- |
 | `items` | object[] | yes |  |
 
-**Returns:** `{ items }` in input order. Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. On any failure nothing is created and the error names the item (`items[i] (ref '...')`).
+**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. On any failure nothing is created and the error names the item (`items[i] (ref '...')`).
 
 ## get_issues
 

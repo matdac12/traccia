@@ -18,7 +18,7 @@ export const RETURNS: Record<string, string> = {
   delete_issue:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   batch_create_issues:
-    "`{ items }` in input order. Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. On any failure nothing is created and the error names the item (`items[i] (ref '...')`).",
+    "`{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. On any failure nothing is created and the error names the item (`items[i] (ref '...')`).",
   get_issues:
     "`{ items, notFound? }`. Each item has the `get_issue` shape for the requested `include` sections; `notFound` lists the unknown or deleted ids as given.",
   list_comments:

@@ -188,6 +188,34 @@ describe("batch_create_issues", () => {
     ).toEqual(["ALP-4"]);
   });
 
+  it("matches a ref with stray spaces and rejects save_issue-only fields", async () => {
+    const { call, sqlite } = await start();
+    const ok = await call("batch_create_issues", {
+      items: [
+        { ref: "epic", project: "ALP", title: "Epic" },
+        {
+          project: "ALP",
+          title: "Child",
+          parentId: " epic ",
+          related: ["epic "],
+        },
+      ],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.data.items[1]).toMatchObject({
+      parent: "ALP-1",
+      relations: { related: [{ identifier: "ALP-1" }] },
+    });
+
+    const before = snapshot(sqlite);
+    const stray = await call("batch_create_issues", {
+      items: [{ project: "ALP", title: "X", addLabels: ["bug"] }],
+    });
+    expect(stray.isError).toBe(true);
+    expect(stray.text).toContain("addLabels");
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
   it("supports three levels of nesting inside one batch", async () => {
     const { call } = await start();
     const res = await call("batch_create_issues", {
@@ -437,5 +465,15 @@ describe("get_issues", () => {
     });
     expect(many.isError).toBe(true);
     expect((await call("get_issues", { ids: [] })).isError).toBe(true);
+  });
+
+  it("does not let a wrong-case id that misses hide the same id spelled right", async () => {
+    const { call, services } = await start();
+    const a = services.issues.create("you", { project: "ALP", title: "A" });
+    const res = await call("get_issues", {
+      ids: [a.id.toLowerCase(), a.id, a.id.toLowerCase()],
+    });
+    expect(ids(res.data.items)).toEqual(["ALP-1"]);
+    expect(res.data.notFound).toEqual([a.id.toLowerCase()]);
   });
 });
