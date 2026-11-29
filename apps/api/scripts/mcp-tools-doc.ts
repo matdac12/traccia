@@ -14,7 +14,7 @@ export const RETURNS: Record<string, string> = {
   get_issue:
     "A compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`.",
   save_issue:
-    "The saved compact issue, plus `relations` when `blockedBy`, `blocks` or `related` was given.",
+    "The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given.",
   delete_issue:
     "Soft delete: `{ type, id, batch, counts }`. Purge: `{ type, id, counts, failedFiles }`.",
   list_comments:

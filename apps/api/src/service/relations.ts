@@ -247,74 +247,106 @@ export function removeRelatedTx(
 }
 
 /**
- * Makes the related issues of `issueRef` exactly `related`. Returns whether
- * anything changed. Meant as part of the `IssueUpdateHook` body so it commits
- * with the update.
+ * A change to one relation set of an issue: `set` replaces it, `remove` and
+ * `add` are deltas (issue identifiers or ids). Removing a missing link and
+ * adding an existing one are no-ops.
  */
+export type RelationPatch = {
+  set?: string[];
+  add?: string[];
+  remove?: string[];
+};
+
+/** The issue ids to unlink and link for `patch`, given the current set `have`. */
+function planPatch(
+  tx: Tx,
+  have: RelatedIssue[],
+  patch: RelationPatch | undefined,
+): { remove: string[]; add: string[] } {
+  const ids = (refs: string[] = []) => [
+    ...new Set(refs.map((r) => resolveIssue(tx, r).id)),
+  ];
+  const set = patch?.set ? ids(patch.set) : undefined;
+  return {
+    remove: [
+      ...(set ? have.map((r) => r.id).filter((id) => !set.includes(id)) : []),
+      ...ids(patch?.remove),
+    ],
+    add: [...(set ?? []), ...ids(patch?.add)],
+  };
+}
+
+/**
+ * Applies `patch` to the related issues of `issueRef`, removals first.
+ * Self-links are a `validation_error`. Returns whether anything changed.
+ * Meant as part of an `IssueUpdateHook` body so it commits with the save.
+ */
+export function patchRelatedTx(
+  tx: Tx,
+  actor: Actor,
+  issueRef: string,
+  patch: RelationPatch,
+): boolean {
+  const self = resolveIssue(tx, issueRef);
+  const plan = planPatch(tx, loadRelations(tx, self.id).related, patch);
+  let changed = false;
+  for (const id of plan.remove)
+    changed = removeRelatedTx(tx, actor, self.id, id) || changed;
+  for (const id of plan.add)
+    changed = addRelatedTx(tx, actor, self.id, id) || changed;
+  return changed;
+}
+
+/** Makes the related issues of `issueRef` exactly `related`; see `patchRelatedTx`. */
 export function setRelatedTx(
   tx: Tx,
   actor: Actor,
   issueRef: string,
   related: string[],
 ): boolean {
-  const self = resolveIssue(tx, issueRef);
-  const current = loadRelations(tx, self.id).related;
-  const wantIds = new Set(related.map((r) => resolveIssue(tx, r).id));
-  if (wantIds.has(self.id)) {
-    throw new ServiceError(
-      "validation_error",
-      "An issue cannot be related to itself",
-    );
-  }
-  let changed = false;
-  for (const r of current)
-    if (!wantIds.has(r.id))
-      changed = removeRelatedTx(tx, actor, self.id, r.id) || changed;
-  for (const id of wantIds)
-    changed = addRelatedTx(tx, actor, self.id, id) || changed;
-  return changed;
+  return patchRelatedTx(tx, actor, issueRef, { set: related });
 }
 
 /**
- * Makes the blockers of `issueRef` exactly `blockedBy` and/or the issues it
- * blocks exactly `blocks` (omitted side untouched). Returns whether anything
- * changed. Meant as the `IssueUpdateHook` body so it commits with the update.
+ * Applies a patch to the blockers of `issueRef` (`blockedBy`) and/or the
+ * issues it blocks (`blocks`); an omitted side is untouched. Every removal on
+ * both sides lands before any add, so flipping a direction or replacing both
+ * sets can't trip the cycle check on an edge that is about to disappear.
+ * Self-blocks and cycles are a `validation_error`. Returns whether anything
+ * changed. Meant as an `IssueUpdateHook` body so it commits with the save.
  */
+export function patchBlockersTx(
+  tx: Tx,
+  actor: Actor,
+  issueRef: string,
+  want: { blockedBy?: RelationPatch; blocks?: RelationPatch },
+): boolean {
+  const self = resolveIssue(tx, issueRef);
+  const current = loadRelations(tx, self.id);
+  type Edge = { blocker: string; blocked: string };
+  const as = (other: string): Edge => ({ blocker: other, blocked: self.id });
+  const to = (other: string): Edge => ({ blocker: self.id, blocked: other });
+  const blockedBy = planPatch(tx, current.blockedBy, want.blockedBy);
+  const blocks = planPatch(tx, current.blocks, want.blocks);
+  let changed = false;
+  for (const e of [...blockedBy.remove.map(as), ...blocks.remove.map(to)])
+    changed = removeBlockerTx(tx, actor, e.blocker, e.blocked) || changed;
+  for (const e of [...blockedBy.add.map(as), ...blocks.add.map(to)])
+    changed = addBlockerTx(tx, actor, e.blocker, e.blocked) || changed;
+  return changed;
+}
+
+/** Makes `blockedBy` and/or `blocks` of `issueRef` exactly the given sets; see `patchBlockersTx`. */
 export function setBlockersTx(
   tx: Tx,
   actor: Actor,
   issueRef: string,
   want: { blockedBy?: string[]; blocks?: string[] },
 ): boolean {
-  const self = resolveIssue(tx, issueRef);
-  const current = loadRelations(tx, self.id);
-  type Edge = { blocker: string; blocked: string };
-  const plan = (
-    have: RelatedIssue[],
-    refs: string[] | undefined,
-    edge: (other: string) => Edge,
-  ) => {
-    if (refs === undefined) return { remove: [], add: [] };
-    const wantIds = new Set(refs.map((r) => resolveIssue(tx, r).id));
-    return {
-      remove: have.filter((r) => !wantIds.has(r.id)).map((r) => edge(r.id)),
-      add: [...wantIds].map(edge),
-    };
-  };
-  const as = (other: string): Edge => ({ blocker: other, blocked: self.id });
-  const to = (other: string): Edge => ({ blocker: self.id, blocked: other });
-  const steps = [
-    plan(current.blockedBy, want.blockedBy, as),
-    plan(current.blocks, want.blocks, to),
-  ];
-  // Every removal lands before any add, so replacing both sets at once can't
-  // trip the cycle check on an edge that is about to disappear.
-  let changed = false;
-  for (const e of steps.flatMap((s) => s.remove))
-    changed = removeBlockerTx(tx, actor, e.blocker, e.blocked) || changed;
-  for (const e of steps.flatMap((s) => s.add))
-    changed = addBlockerTx(tx, actor, e.blocker, e.blocked) || changed;
-  return changed;
+  return patchBlockersTx(tx, actor, issueRef, {
+    blockedBy: want.blockedBy && { set: want.blockedBy },
+    blocks: want.blocks && { set: want.blocks },
+  });
 }
 
 /** "A blocks B" and symmetric "related" relations. Both may cross projects. */

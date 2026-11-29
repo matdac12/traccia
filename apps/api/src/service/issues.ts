@@ -120,14 +120,20 @@ export function statusTimestamps(
 
 /**
  * Hook run inside the update transaction after the field changes, so other
- * services (labels, TRC-21) can attach/detach in the same commit. Return
- * true if it changed anything, so the issue's `updated_at` is bumped.
+ * services (labels, relations, comments) can write in the same commit. Return
+ * true if it changed anything, so the issue's `updated_at` is bumped. `create`
+ * runs it right after inserting the issue; there the return value is ignored.
  */
 export type IssueUpdateHook = (tx: Tx, issue: Issue, actor: Actor) => boolean;
 
 export function createIssuesService(ctx: ServiceContext) {
   return {
-    create(actor: Actor, input: CreateIssueInput): Issue {
+    /** `hook` writes labels, relations or a comment in the same transaction; if it throws, no issue is created. */
+    create(
+      actor: Actor,
+      input: CreateIssueInput,
+      hook?: IssueUpdateHook,
+    ): Issue {
       const data = parseInput(createIssueInputSchema, input);
       return ctx.write((tx) => {
         const project = resolveProject(tx, data.project);
@@ -176,6 +182,7 @@ export function createIssuesService(ctx: ServiceContext) {
           { identifier: issue.identifier },
           now,
         );
+        hook?.(tx, issue, actor);
         return issue;
       });
     },
@@ -294,6 +301,24 @@ export function createIssuesService(ctx: ServiceContext) {
           set.sortOrder = patch.sortOrder;
         }
 
+        // Strictly later than the row's current stamp, even within one
+        // millisecond, so a second save with the old `expectedUpdatedAt`
+        // always conflicts.
+        const updatedAt = new Date(
+          Math.max(Date.parse(now), Date.parse(issue.updatedAt) + 1),
+        ).toISOString();
+        const bump = (values: Partial<typeof issues.$inferInsert>) =>
+          tx
+            .update(issues)
+            .set({ ...values, updatedAt })
+            .where(eq(issues.id, issue.id))
+            .returning()
+            .get();
+        // Fields land first, so labels and the hook see the saved issue: a
+        // project move resolves label names against the target project.
+        const fieldsChanged = Object.keys(set).length > 0;
+        const saved = fieldsChanged ? bump(set) : issue;
+
         // Same transaction: an unknown label name rolls back the whole update.
         let labelsChanged = false;
         if (patch.labels !== undefined) {
@@ -306,14 +331,9 @@ export function createIssuesService(ctx: ServiceContext) {
           labelsChanged = added.length + removed.length > 0;
         }
         const extraChanged =
-          (hook?.(tx, issue, actor) ?? false) || labelsChanged;
-        if (Object.keys(set).length === 0 && !extraChanged) return issue;
-        const updated = tx
-          .update(issues)
-          .set({ ...set, updatedAt: now })
-          .where(eq(issues.id, issue.id))
-          .returning()
-          .get();
+          (hook?.(tx, saved, actor) ?? false) || labelsChanged;
+        if (!fieldsChanged && !extraChanged) return issue;
+        const updated = fieldsChanged ? saved : bump({});
         if (set.title !== undefined || set.description !== undefined) {
           indexIssue(tx, updated);
         }

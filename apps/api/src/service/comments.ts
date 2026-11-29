@@ -17,6 +17,7 @@ import {
   flagDeleted,
   parseInput,
   type ServiceContext,
+  type Tx,
 } from "./context.js";
 import { recordActivity, resolveIssue } from "./issues.js";
 import { indexComment } from "./search-index.js";
@@ -85,41 +86,53 @@ export function listIssueComments(
   return [...threads.values()];
 }
 
+/**
+ * Adds a comment (with its search row and `comment_added` activity) inside
+ * the caller's transaction, so it commits or rolls back with that write.
+ * `issueRef` is an identifier or ULID; a missing or deleted issue is `not_found`.
+ */
+export function createCommentTx(
+  tx: Tx,
+  actor: Actor,
+  issueRef: string,
+  input: CreateCommentInput,
+): Comment {
+  const data = parseInput(createCommentInputSchema, input);
+  const issue = resolveIssue(tx, issueRef);
+  const parent = data.parentId
+    ? assertReplyable(tx, data.parentId, issue.id)
+    : null;
+  const now = nowIso();
+  const comment = tx
+    .insert(comments)
+    .values({
+      id: newId(),
+      issueId: issue.id,
+      parentId: parent?.id ?? null,
+      body: data.body,
+      actor,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+    .get();
+  indexComment(tx, comment);
+  recordActivity(
+    tx,
+    issue.id,
+    actor,
+    "comment_added",
+    { commentId: comment.id, parentId: comment.parentId },
+    now,
+  );
+  return comment;
+}
+
 export function createCommentsService(ctx: ServiceContext) {
   return {
     /** `issueRef` is an identifier or ULID; a missing or deleted issue is `not_found`. */
     create(actor: Actor, issueRef: string, input: CreateCommentInput): Comment {
-      const data = parseInput(createCommentInputSchema, input);
-      return ctx.write((tx) => {
-        const issue = resolveIssue(tx, issueRef);
-        const parent = data.parentId
-          ? assertReplyable(tx, data.parentId, issue.id)
-          : null;
-        const now = nowIso();
-        const comment = tx
-          .insert(comments)
-          .values({
-            id: newId(),
-            issueId: issue.id,
-            parentId: parent?.id ?? null,
-            body: data.body,
-            actor,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning()
-          .get();
-        indexComment(tx, comment);
-        recordActivity(
-          tx,
-          issue.id,
-          actor,
-          "comment_added",
-          { commentId: comment.id, parentId: comment.parentId },
-          now,
-        );
-        return comment;
-      });
+      return ctx.write((tx) => createCommentTx(tx, actor, issueRef, input));
     },
 
     /**

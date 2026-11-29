@@ -9,7 +9,17 @@ import {
   type UpdateLabelInput,
   updateLabelInputSchema,
 } from "@traccia/shared";
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { activity, issueLabels, issues, labels } from "../db/schema.js";
 import { newId } from "../ids.js";
 import { nowIso } from "../time.js";
@@ -211,14 +221,24 @@ export function detachLabels(
 ): Label[] {
   const issue = liveIssue(tx, issueId);
   const attached = attachedLabelIds(tx, issueId);
-  // A label soft-deleted while attached is no longer resolvable by name, yet
-  // the link row is still there; match those first so they can be detached.
+  // A label soft-deleted while attached, or one of the project the issue was
+  // moved out of, is no longer resolvable by name, yet the link row is still
+  // there; match those first so they can be detached.
   const stale = attached.size
     ? tx
         .select()
         .from(labels)
         .where(
-          and(inArray(labels.id, [...attached]), isNotNull(labels.deletedAt)),
+          and(
+            inArray(labels.id, [...attached]),
+            or(
+              isNotNull(labels.deletedAt),
+              and(
+                isNotNull(labels.projectId),
+                ne(labels.projectId, issue.projectId),
+              ),
+            ),
+          ),
         )
         .all()
     : [];

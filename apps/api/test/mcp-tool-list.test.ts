@@ -51,9 +51,10 @@ const WHOAMI = "whoami";
  * budget is the measured size plus ~3% margin; raise it deliberately in the
  * PR that adds tools or text (TRC-123 cut it from 15454; TRC-129 added the nine memory/document tools, 11964 -> 16814;
  * TRC-197 added explicit annotations on every tool, 16814 -> 19959;
- * TRC-199 added memory supersededBy/includeSuperseded, 20279 -> 20535).
+ * TRC-199 added memory supersededBy/includeSuperseded, 20279 -> 20535;
+ * TRC-200 added save_issue `comment` and the eight add/remove set fields, 20535 -> 21248).
  */
-const SIZE_BASELINE_BYTES = 20535;
+const SIZE_BASELINE_BYTES = 21248;
 const MAX_TOOLS_LIST_BYTES = Math.ceil(SIZE_BASELINE_BYTES * 1.03);
 
 let server: ReturnType<typeof serve> | undefined;

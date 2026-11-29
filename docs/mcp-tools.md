@@ -85,7 +85,7 @@ Get one issue with its full markdown description. `include` defaults to comments
 
 ## save_issue
 
-Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; labels must exist (save_issue_label). `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
+Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -103,9 +103,18 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `blockedBy` | string[] | no | Issues blocking this one. |
 | `blocks` | string[] | no | Issues this one blocks. |
 | `related` | string[] | no | Loosely related issues (symmetric, non-blocking). |
+| `addLabels` | string[] | no |  |
+| `removeLabels` | string[] | no |  |
+| `addBlockedBy` | string[] | no |  |
+| `removeBlockedBy` | string[] | no |  |
+| `addBlocks` | string[] | no |  |
+| `removeBlocks` | string[] | no |  |
+| `addRelated` | string[] | no |  |
+| `removeRelated` | string[] | no |  |
+| `comment` | string | no | Optional markdown comment added atomically with this save. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The saved compact issue, plus `relations` when `blockedBy`, `blocks` or `related` was given.
+**Returns:** The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given.
 
 ## delete_issue
 
