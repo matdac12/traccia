@@ -701,10 +701,9 @@ export function presentIssueDetail(
   if (withComments) {
     for (const a of files) {
       if (!a.commentId) continue;
-      filesByComment.set(a.commentId, [
-        ...(filesByComment.get(a.commentId) ?? []),
-        a,
-      ]);
+      const list = filesByComment.get(a.commentId);
+      if (list) list.push(a);
+      else filesByComment.set(a.commentId, [a]);
     }
   }
   const page = withComments

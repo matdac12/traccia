@@ -329,11 +329,14 @@ export function createIssuesService(ctx: ServiceContext) {
       const relations = has("relations")
         ? loadRelationsMany(ctx.db, ids)
         : undefined;
+      /** Rows by issue id, in query order; one pass. */
       const group = <T>(list: T[], key: (row: T) => string | null) => {
         const out = new Map<string, T[]>();
         for (const row of list) {
           const k = key(row) as string;
-          out.set(k, [...(out.get(k) ?? []), row]);
+          const rows = out.get(k);
+          if (rows) rows.push(row);
+          else out.set(k, [row]);
         }
         return out;
       };
