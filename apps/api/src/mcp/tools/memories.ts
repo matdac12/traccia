@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
-import { compactObject, descriptionSnippet } from "./present.js";
+import { ack, compactObject, descriptionSnippet } from "./present.js";
 import { mcpServices } from "./services.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
@@ -101,6 +101,6 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
         ),
       expectedUpdatedAt: z.string().optional(),
     },
-    (args) => present(memories.save(ctx.actor, args)),
+    (args) => ack(memories.save(ctx.actor, args)),
   );
 }

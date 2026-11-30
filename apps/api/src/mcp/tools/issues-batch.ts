@@ -5,21 +5,12 @@ import { createCommentTx } from "../../service/comments.js";
 import { type Issue, resolveIssue } from "../../service/issues.js";
 import { assertLabelNames, attachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
-import {
-  loadRelations,
-  patchBlockersTx,
-  patchRelatedTx,
-} from "../../service/relations.js";
+import { patchBlockersTx, patchRelatedTx } from "../../service/relations.js";
 import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE } from "./helpers.js";
-import {
-  priority,
-  relationItem,
-  resolveMilestoneRef,
-  STATUS_HELP,
-} from "./issues.js";
-import { compactIssue, compactObject, loadRefs } from "./present.js";
+import { priority, resolveMilestoneRef, STATUS_HELP } from "./issues.js";
+import { compactObject, issueAck } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
@@ -240,26 +231,17 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
           },
         );
 
-        const refs = loadRefs(db, made);
+        // Re-read: labels, relations and comments move updatedAt after create.
         return toolResult({
-          items: items.map((item, i) => {
-            const issue = made[i] as Issue;
-            const withRelations =
-              item.blockedBy !== undefined ||
-              item.blocks !== undefined ||
-              item.related !== undefined;
-            const r = withRelations ? loadRelations(db, issue.id) : undefined;
-            return compactObject({
+          items: items.map((item, i) =>
+            compactObject({
               ref: item.ref,
-              ...compactIssue(issue, refs),
-              relations: r && {
-                blockedBy: r.blockedBy.map(relationItem),
-                blocks: r.blocks.map(relationItem),
-                related: r.related.map(relationItem),
-              },
-              commentId: commentIds[i],
-            });
-          }),
+              ...issueAck(
+                resolveIssue(db, (made[i] as Issue).id),
+                commentIds[i],
+              ),
+            }),
+          ),
         });
       }),
   );

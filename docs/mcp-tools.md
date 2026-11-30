@@ -117,7 +117,7 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `comment` | string | no | Optional markdown comment added atomically with this save. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
+**Returns:** A compact ack: `{ identifier, status, updatedAt, commentId? }` (`commentId` when `comment` was given). It does not echo what you sent; read the issue back with `get_issue`. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
 
 **Profiles:** full, worker
 
@@ -129,7 +129,7 @@ Create up to 25 issues atomically (all or none), with labels, relations and an o
 | --- | --- | --- | --- |
 | `items` | object[] | yes |  |
 
-**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.
+**Returns:** `{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is a compact ack: `{ ref?, identifier, status, updatedAt, commentId? }` (`ref` when given, `commentId` when `comment` was given). Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.
 
 **Profiles:** full, worker
 
@@ -144,7 +144,7 @@ Create (no id; needs issueId) or edit (with id; own comments only) a comment. pa
 | `body` | string | yes | Markdown. |
 | `parentId` | string | no |  |
 
-**Returns:** The saved comment (same shape as in `get_issue`).
+**Returns:** `{ id, updatedAt }`. The comment itself is read through `get_issue`.
 
 **Profiles:** full, worker
 
@@ -222,7 +222,7 @@ Create (no id; needs project + title) or update (with id; only given fields chan
 | `supersededBy` | string,null | no | Id of the newer memory (same project) replacing this one; null clears. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The saved memory (same shape as `get_memory`).
+**Returns:** `{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.
 
 **Profiles:** full, worker
 
@@ -287,7 +287,7 @@ Rename, re-describe and/or replace a text document's content in place (id and ur
 | `content` | string | no | Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** The updated document (as in `list_documents`), with the same `id` and `url`. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
+**Returns:** `{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
 
 **Profiles:** full, worker
 
@@ -333,7 +333,7 @@ Create a project (omit id; name required) or update one (with id).
 | `description` | string | no |  |
 | `status` | `active` \| `paused` \| `completed` \| `canceled` | no | Default: active. |
 
-**Returns:** The saved project: `id`, `key`, `name`, `status`, `description`.
+**Returns:** `{ id, key, updatedAt }`. Read the project with `get_project`.
 
 **Profiles:** full
 
@@ -364,7 +364,7 @@ Create a milestone (omit id; project and name required) or update one (with id).
 | `description` | string | no |  |
 | `targetDate` | string \| null | no | YYYY-MM-DD; null clears. |
 
-**Returns:** The saved milestone (as in `list_milestones`).
+**Returns:** `{ id, updatedAt }`. Read milestones with `list_milestones`.
 
 **Profiles:** full
 

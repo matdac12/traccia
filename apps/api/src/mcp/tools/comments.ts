@@ -3,13 +3,12 @@ import { z } from "zod";
 import { toolError, toolResult } from "../errors.js";
 import { CREATE_OR_UPDATE } from "./helpers.js";
 import type { McpContext } from "../server.js";
-import { attachmentsByComment, presentComment } from "./present.js";
+import { ack } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
 /** `save_comment`. Comments are read through `get_issue` (newest page first). */
 export function registerCommentTools(server: McpServer, ctx: McpContext) {
-  const { db } = ctx.container;
   const services = mcpServices(ctx);
 
   server.registerTool(
@@ -33,12 +32,8 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
               "issueId and parentId only apply when creating a comment; omit them when editing (with id).",
             );
           }
-          const c = services.comments.update(ctx.actor, id, { body });
           return toolResult(
-            presentComment(
-              c,
-              attachmentsByComment(db, c.issueId).get(c.id) ?? [],
-            ),
+            ack(services.comments.update(ctx.actor, id, { body })),
           );
         }
         if (!issueId) {
@@ -46,11 +41,9 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
             "Creating a comment requires 'issueId'. To edit a comment pass its 'id'.",
           );
         }
-        const c = services.comments.create(ctx.actor, issueId, {
-          body,
-          parentId,
-        });
-        return toolResult(presentComment(c, []));
+        return toolResult(
+          ack(services.comments.create(ctx.actor, issueId, { body, parentId })),
+        );
       }),
   );
 }

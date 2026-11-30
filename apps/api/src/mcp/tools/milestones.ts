@@ -15,7 +15,7 @@ import {
   READ_ONLY,
   resolveProjectRef,
 } from "./helpers.js";
-import { compactObject } from "./present.js";
+import { ack, compactObject } from "./present.js";
 import { mcpServices } from "./services.js";
 
 /** Milestone rows as tool output: project name, progress, `deleted` flag. */
@@ -114,9 +114,7 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
         }
         saved = milestones.update(id, fields);
       }
-      return milestoneView(stats, [saved], projectsById(true), {
-        withDescription: true,
-      })[0] as Record<string, unknown>;
+      return ack(saved);
     },
   );
 }

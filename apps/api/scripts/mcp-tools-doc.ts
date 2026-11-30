@@ -17,10 +17,11 @@ export const RETURNS: Record<string, string> = {
   get_issue:
     "Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt`, `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` (same `commentsLimit`) for the page before. Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.",
   save_issue:
-    "The saved compact issue, plus `relations` when any relation field (`blockedBy`, `blocks`, `related` or their `add*`/`remove*`) was given, and `commentId` when `comment` was given. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
+    "A compact ack: `{ identifier, status, updatedAt, commentId? }` (`commentId` when `comment` was given). It does not echo what you sent; read the issue back with `get_issue`. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   batch_create_issues:
-    "`{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is the saved compact issue, plus `ref` when given, `relations` when any relation field was given, and `commentId` when `comment` was given. Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.",
-  save_comment: "The saved comment (same shape as in `get_issue`).",
+    "`{ items }` in input order (identifiers are allocated parents first, otherwise in input order). Each item is a compact ack: `{ ref?, identifier, status, updatedAt, commentId? }` (`ref` when given, `commentId` when `comment` was given). Each item takes at most 50 entries in each of `labels`, `blockedBy`, `blocks` and `related`, repeats included; a repeated entry is applied once. A non-ref reference must name an issue that existed before the call. On any failure nothing is created and no identifier is used up. A failure tied to one item starts with `items[i]` (plus `(ref '...')` when it has one). Failures that span items do not: a duplicate ref names both indexes, a parent cycle names the refs in the loop, and an input-schema error gives the field path.",
+  save_comment:
+    "`{ id, updatedAt }`. The comment itself is read through `get_issue`.",
   create_attachment:
     "`{ id, filename, mimeType, sizeBytes, url, markdown }`. Paste `markdown` into a comment or description.",
   get_attachment:
@@ -30,10 +31,11 @@ export const RETURNS: Record<string, string> = {
   get_project:
     "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.",
   save_project:
-    "The saved project: `id`, `key`, `name`, `status`, `description`.",
+    "`{ id, key, updatedAt }`. Read the project with `get_project`.",
   list_milestones:
     "`{ items, nextCursor? }`. Each milestone: `id`, `project` (name), `name`, `description`, `targetDate`, `progress` (`{ done, total }`), `deleted`.",
-  save_milestone: "The saved milestone (as in `list_milestones`).",
+  save_milestone:
+    "`{ id, updatedAt }`. Read milestones with `list_milestones`.",
   list_issue_labels:
     "`{ items }`. Each label: `id`, `name`, `color`, `project` (name, absent for global labels).",
   save_issue_label: "The saved label (as in `list_issue_labels`).",
@@ -41,7 +43,8 @@ export const RETURNS: Record<string, string> = {
     "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
   get_memory:
     "A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.",
-  save_memory: "The saved memory (same shape as `get_memory`).",
+  save_memory:
+    "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.",
   list_documents:
     "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
   get_document:
@@ -49,7 +52,7 @@ export const RETURNS: Record<string, string> = {
   create_document:
     "The created document (as in `list_documents`) plus `markdown`: a snippet to paste into an issue or comment.",
   update_document:
-    "The updated document (as in `list_documents`), with the same `id` and `url`. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
+    "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   restore:
     "`{ type, id, batch, counts }`: everything deleted in the same action comes back.",
   delete:

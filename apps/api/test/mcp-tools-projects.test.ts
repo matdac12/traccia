@@ -21,11 +21,10 @@ describe("project tools", () => {
       name: "Alpha",
       description: "# Alpha",
     });
-    expect(created.data).toMatchObject({
-      key: "MAT",
-      name: "Alpha",
-      status: "active",
-    });
+    expect(created.data).toMatchObject({ key: "MAT" });
+    expect(
+      (await call(agent, "get_project", { project: created.data.id })).data,
+    ).toMatchObject({ key: "MAT", name: "Alpha", status: "active" });
 
     const project = app.services.projects.get("Alpha");
     const ms = app.services.milestones.create("agent", project.id, {
@@ -88,7 +87,10 @@ describe("project tools", () => {
       id: data.id,
       status: "paused",
     });
-    expect(upd.data.status).toBe("paused");
+    expect(upd.data).toMatchObject({ id: data.id, key: "ALP" });
+    expect(
+      (await call(agent, "get_project", { project: data.id })).data.status,
+    ).toBe("paused");
     const bad = await call(agent, "save_project", { id: data.id, key: "ZZZ" });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("cannot be changed");
@@ -410,7 +412,11 @@ describe("milestone tools", () => {
       name: "M1",
       targetDate: "2026-12-01",
     });
-    expect(m.data).toMatchObject({
+    const alphaM = async () =>
+      (await call(agent, "list_milestones", { project: "Alpha" })).data
+        .items[0];
+    expect(await alphaM()).toMatchObject({
+      id: m.data.id,
       project: "Alpha",
       name: "M1",
       targetDate: "2026-12-01",
@@ -424,8 +430,9 @@ describe("milestone tools", () => {
       targetDate: null,
       name: "M1b",
     });
-    expect(upd.data.name).toBe("M1b");
-    expect(upd.data.targetDate).toBeUndefined();
+    expect(upd.data.id).toBe(m.data.id);
+    expect((await alphaM()).name).toBe("M1b");
+    expect((await alphaM()).targetDate).toBeUndefined();
 
     await call(agent, "save_milestone", {
       id: m.data.id,

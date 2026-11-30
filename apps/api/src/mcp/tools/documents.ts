@@ -28,7 +28,7 @@ import {
   IDEMPOTENT_WRITE,
   READ_ONLY,
 } from "./helpers.js";
-import { compactObject } from "./present.js";
+import { ack, compactObject } from "./present.js";
 import { runLogged } from "./run.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
@@ -267,6 +267,6 @@ export function registerDocumentTools(
         ),
       expectedUpdatedAt: z.string().optional(),
     },
-    async ({ id, ...patch }) => present(await documents.update(id, patch)),
+    async ({ id, ...patch }) => ack(await documents.update(id, patch)),
   );
 }

@@ -28,7 +28,9 @@ describe("memory tools", () => {
       body: "Run `make ship` " + "x".repeat(400),
       tags: ["ops", "ops", "ci"],
     });
-    expect(created.data).toMatchObject({
+    expect(
+      (await call(agent, "get_memory", { id: created.data.id })).data,
+    ).toMatchObject({
       title: "Deploy",
       tags: ["ops", "ci"],
       createdBy: "agent",
@@ -63,8 +65,11 @@ describe("memory tools", () => {
       title: "Deploy v2",
       expectedUpdatedAt: created.data.updatedAt,
     });
-    expect(upd.data.title).toBe("Deploy v2");
-    expect(upd.data.tags).toEqual(["ops", "ci"]);
+    expect(upd.data.id).toBe(created.data.id);
+    const after = await call(agent, "get_memory", { id: created.data.id });
+    expect(after.data.title).toBe("Deploy v2");
+    expect(after.data.tags).toEqual(["ops", "ci"]);
+    expect(after.data.updatedAt).toBe(upd.data.updatedAt);
   });
 
   it("reports validation, conflict and unknown project as actionable errors", async () => {
@@ -140,9 +145,10 @@ describe("memory tools", () => {
       project: "Alpha",
       title: "Deploy old",
     });
-    expect(old.data.project).toBe(key);
-    expect(old.data.projectId).toBeTruthy();
-    expect(old.data).not.toHaveProperty("supersededBy");
+    const oldRead = await call(agent, "get_memory", { id: old.data.id });
+    expect(oldRead.data.project).toBe(key);
+    expect(oldRead.data.projectId).toBeTruthy();
+    expect(oldRead.data).not.toHaveProperty("supersededBy");
     const fresh = await call(agent, "save_memory", {
       project: "Alpha",
       title: "Deploy fresh",
@@ -151,7 +157,7 @@ describe("memory tools", () => {
       id: old.data.id,
       supersededBy: fresh.data.id,
     });
-    expect(sup.data.supersededBy).toBe(fresh.data.id);
+    expect(sup.isError).toBe(false);
     expect(
       (await call(agent, "get_memory", { id: old.data.id })).data,
     ).toMatchObject({ project: key, supersededBy: fresh.data.id });
@@ -388,7 +394,10 @@ describe("document tools", () => {
       expectedUpdatedAt: d.data.updatedAt,
     });
     expect(upd.isError).toBe(false);
-    expect(upd.data).toMatchObject({ id: d.data.id, url: d.data.url });
+    expect(upd.data).toEqual({
+      id: d.data.id,
+      updatedAt: expect.any(String),
+    });
     const got = await call(agent, "get_document", { id: d.data.id });
     expect(got.data.content).toBe("# v2");
     expect(got.data.url).toBe(d.data.url);
@@ -469,7 +478,15 @@ describe("document tools", () => {
       description: "new",
       expectedUpdatedAt: d.data.updatedAt,
     });
-    expect(upd.data).toMatchObject({ filename: "b.txt", description: "new" });
+    expect(upd.data.id).toBe(d.data.id);
+    expect(
+      (
+        await call(agent, "get_document", {
+          id: d.data.id,
+          includeContent: false,
+        })
+      ).data,
+    ).toMatchObject({ filename: "b.txt", description: "new" });
 
     const stale = await call(agent, "update_document", {
       id: d.data.id,

@@ -106,8 +106,10 @@ describe("MCP end-to-end scenario", () => {
       milestone: "M1",
       priority: "high",
     });
-    expect(issue.labels).toEqual(["bug"]);
-    expect(issue.relations.blockedBy.map((r: any) => r.identifier)).toEqual([
+    // save_issue answers with a compact ack; get_issue shows what it stored.
+    const stored = await ok(agent, "get_issue", { id: issue.identifier });
+    expect(stored.labels).toEqual(["bug"]);
+    expect(stored.relations.blockedBy.map((r: any) => r.identifier)).toEqual([
       blocker.identifier,
     ]);
 
@@ -121,7 +123,7 @@ describe("MCP end-to-end scenario", () => {
       parentId: comment.id,
       body: "Thanks, looking",
     });
-    expect(reply.parentId).toBe(comment.id);
+    expect(reply.id).toEqual(expect.any(String));
     const attachment = await ok(agent, "create_attachment", {
       issueId: issue.identifier,
       filename: "shot.png",
@@ -131,6 +133,10 @@ describe("MCP end-to-end scenario", () => {
 
     const full = await ok(agent, "get_issue", { id: issue.identifier });
     expect(full.comments).toHaveLength(2);
+    expect(full.comments[1]).toMatchObject({
+      id: reply.id,
+      parentId: comment.id,
+    });
     expect(full.attachments).toHaveLength(1);
     expect(full.parent).toBeDefined();
 

@@ -19,7 +19,6 @@ import {
 import { attachLabels, detachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
-  loadRelations,
   patchBlockersTx,
   patchRelatedTx,
   type RelationPatch,
@@ -34,6 +33,7 @@ import {
   compactIssue,
   compactIssues,
   compactObject,
+  issueAck,
   loadRefs,
   presentAttachment,
   presentComment,
@@ -477,11 +477,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...rest, title, project: projectRef, milestoneId },
       saved.hook,
     );
-    return presentSaved(
-      created.identifier,
-      hasRelations(edits),
-      saved.commentId(),
-    );
+    return presentSaved(created.identifier, saved.commentId());
   }
 
   function updateIssue(
@@ -510,17 +506,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...fields, labels, milestoneId },
       saved.hook,
     );
-    return presentSaved(
-      issue.identifier,
-      hasRelations(edits),
-      saved.commentId(),
-    );
-  }
-
-  function hasRelations(edits: SetEdits): boolean {
-    return SET_DIMENSIONS.slice(1)
-      .flat()
-      .some((key) => edits[key] !== undefined);
+    return presentSaved(issue.identifier, saved.commentId());
   }
 
   /**
@@ -574,29 +560,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     return { hook, commentId: () => commentId };
   }
 
-  function presentSaved(
-    identifier: string,
-    withRelations: boolean,
-    commentId?: string,
-  ) {
-    const fresh = resolveIssue(db, identifier);
-    const relations = withRelations
-      ? (() => {
-          const r = loadRelations(db, fresh.id);
-          return {
-            blockedBy: r.blockedBy.map(relationItem),
-            blocks: r.blocks.map(relationItem),
-            related: r.related.map(relationItem),
-          };
-        })()
-      : undefined;
-    return toolResult(
-      compactObject({
-        ...compactIssue(fresh, loadRefs(db, [fresh])),
-        relations,
-        commentId,
-      }),
-    );
+  /** The compact ack: the agent already has what it sent; get_issue reads the rest. */
+  function presentSaved(identifier: string, commentId?: string) {
+    return toolResult(issueAck(resolveIssue(db, identifier), commentId));
   }
 }
 

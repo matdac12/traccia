@@ -84,6 +84,21 @@ function snapshot(sqlite: { prepare(sql: string): { all(): unknown[] } }) {
 
 const ids = (rs: Array<{ identifier: string }>) => rs.map((r) => r.identifier);
 
+/**
+ * batch_create_issues answers with compact acks; read the created issues
+ * back (in ack order) to check what the batch stored.
+ */
+async function readBack(
+  call: Awaited<ReturnType<typeof start>>["call"],
+  acks: Array<{ identifier: string }>,
+) {
+  const res = await call("get_issue", {
+    ids: ids(acks),
+    include: ["relations"],
+  });
+  return res.data.items;
+}
+
 describe("batch_create_issues", () => {
   it("creates a linked tree with forward and backward refs in one call", async () => {
     const { call, services } = await start();
@@ -126,22 +141,24 @@ describe("batch_create_issues", () => {
     });
     expect(res.isError, res.text).toBe(false);
     expect(JSON.parse(res.text)).toEqual(res.data);
-    const items = res.data.items;
-    // Input order; the parent is inserted before its children.
+    const acks = res.data.items;
+    expect(acks.map((i: { ref?: string }) => i.ref)).toEqual([
+      "child",
+      "epic",
+      "api",
+      undefined,
+    ]);
+    // Input order; sequential identifiers, parent first.
+    expect(ids(acks)).toEqual(["ALP-3", "ALP-2", "ALP-4", "ALP-5"]);
+    expect(acks[1].commentId).toEqual(expect.any(String));
+    expect(acks[0].commentId).toBeUndefined();
+    const items = await readBack(call, acks);
     expect(items.map((i: { title: string }) => i.title)).toEqual([
       "Child",
       "Epic",
       "API",
       "Docs",
     ]);
-    expect(items.map((i: { ref?: string }) => i.ref)).toEqual([
-      "child",
-      "epic",
-      "api",
-      undefined,
-    ]);
-    // Sequential identifiers, parent first.
-    expect(ids(items)).toEqual(["ALP-3", "ALP-2", "ALP-4", "ALP-5"]);
     expect(items[0]).toMatchObject({
       parent: "ALP-2",
       labels: ["bug"],
@@ -157,10 +174,7 @@ describe("batch_create_issues", () => {
       milestone: "M1",
       estimate: 5,
       assignee: "agent",
-      commentId: expect.any(String),
     });
-    expect(items[1].relations).toBeUndefined();
-    expect(items[0].commentId).toBeUndefined();
     expect(items[2]).toMatchObject({
       parent: "ALP-2",
       relations: {
@@ -177,7 +191,7 @@ describe("batch_create_issues", () => {
     expect(epic.createdBy).toBe("agent");
     expect(epic.description).toBe("Epic **body**");
     expect(epic.comments[0]).toMatchObject({
-      id: items[1].commentId,
+      id: acks[1].commentId,
       body: "Filed from the plan.",
       actor: "agent",
     });
@@ -202,7 +216,7 @@ describe("batch_create_issues", () => {
       ],
     });
     expect(ok.isError, ok.text).toBe(false);
-    expect(ok.data.items[1]).toMatchObject({
+    expect((await readBack(call, ok.data.items))[1]).toMatchObject({
       parent: "ALP-1",
       relations: { related: [{ identifier: "ALP-1" }] },
     });
@@ -226,7 +240,8 @@ describe("batch_create_issues", () => {
       ],
     });
     expect(res.isError, res.text).toBe(false);
-    expect(res.data.items.map((i: { parent?: string }) => i.parent)).toEqual([
+    const items = await readBack(call, res.data.items);
+    expect(items.map((i: { parent?: string }) => i.parent)).toEqual([
       "ALP-2",
       "ALP-1",
       undefined,

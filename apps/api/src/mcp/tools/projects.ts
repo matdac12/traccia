@@ -177,10 +177,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
         const { key: _key, ...patch } = fields;
         saved = projects.update(current.id, patch);
       }
-      return {
-        ...projectView(saved, undefined),
-        description: saved.description,
-      };
+      return { id: saved.id, key: saved.key, updatedAt: saved.updatedAt };
     },
   );
 }

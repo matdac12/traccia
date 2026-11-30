@@ -61,6 +61,21 @@ async function start(env: Record<string, string> = {}) {
   return { ...t, connect, services };
 }
 
+type Call = Awaited<ReturnType<Awaited<ReturnType<typeof start>>["connect"]>>;
+
+/**
+ * save_issue answers with a compact ack (identifier, status, updatedAt,
+ * commentId); read the saved issue back to check what the write stored.
+ */
+async function saveThenGet(call: Call, args: Record<string, unknown>) {
+  const ack = await call("save_issue", args);
+  if (ack.isError) return ack;
+  return call("get_issue", {
+    id: ack.data.identifier,
+    include: ["relations", "comments"],
+  });
+}
+
 describe("MCP issue tools", () => {
   it("lists the issue and comment tools", async () => {
     const { connect } = await start();
@@ -97,7 +112,7 @@ describe("MCP issue tools", () => {
     const call = await connect("agent");
     services.milestones.create("you", "ALP", { name: "M1" });
 
-    const created = await call("save_issue", {
+    const created = await saveThenGet(call, {
       title: "First",
       project: "Alpha",
       description: "Body **md**",
@@ -129,7 +144,7 @@ describe("MCP issue tools", () => {
     });
     expect(got.data.descriptionSnippet).toBeUndefined();
 
-    const updated = await call("save_issue", {
+    const updated = await saveThenGet(call, {
       id: "ALP-1",
       status: "Done",
       assignee: null,
@@ -149,12 +164,12 @@ describe("MCP issue tools", () => {
       await call("save_issue", { title: t, project: "ALP" });
     }
     await call("save_issue", { id: "ALP-1", labels: ["bug", "feature"] });
-    const l = await call("save_issue", { id: "ALP-1", labels: ["feature"] });
+    const l = await saveThenGet(call, { id: "ALP-1", labels: ["feature"] });
     expect(l.data.labels).toEqual(["feature"]);
-    const cleared = await call("save_issue", { id: "ALP-1", labels: [] });
+    const cleared = await saveThenGet(call, { id: "ALP-1", labels: [] });
     expect(cleared.data.labels).toBeUndefined();
 
-    const r1 = await call("save_issue", {
+    const r1 = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: ["ALP-2", "ALP-3"],
       blocks: ["ALP-4"],
@@ -166,7 +181,7 @@ describe("MCP issue tools", () => {
     ).toEqual(["ALP-2", "ALP-3"]);
     expect(r1.data.relations.blocks).toHaveLength(1);
 
-    const r2 = await call("save_issue", { id: "ALP-1", blockedBy: ["ALP-3"] });
+    const r2 = await saveThenGet(call, { id: "ALP-1", blockedBy: ["ALP-3"] });
     expect(
       r2.data.relations.blockedBy.map(
         (r: { identifier: string }) => r.identifier,
@@ -179,7 +194,7 @@ describe("MCP issue tools", () => {
     expect(got.data.relations.blockedBy).toHaveLength(1);
     expect(got.data.relations.blocks[0].identifier).toBe("ALP-4");
 
-    const r3 = await call("save_issue", {
+    const r3 = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: [],
       blocks: [],
@@ -197,7 +212,7 @@ describe("MCP issue tools", () => {
     for (const t of ["a", "b", "c"]) {
       await call("save_issue", { title: t, project: "ALP" });
     }
-    const r = await call("save_issue", {
+    const r = await saveThenGet(call, {
       id: "ALP-1",
       related: ["ALP-2", "ALP-3"],
     });
@@ -210,14 +225,14 @@ describe("MCP issue tools", () => {
     expect(got.data.relations.related[0].identifier).toBe("ALP-1");
 
     // The same link given the other way round is a no-op.
-    const again = await call("save_issue", { id: "ALP-2", related: ["ALP-1"] });
+    const again = await saveThenGet(call, { id: "ALP-2", related: ["ALP-1"] });
     expect(
       again.data.relations.related.map(
         (x: { identifier: string }) => x.identifier,
       ),
     ).toEqual(["ALP-1"]);
 
-    const cleared = await call("save_issue", { id: "ALP-1", related: [] });
+    const cleared = await saveThenGet(call, { id: "ALP-1", related: [] });
     expect(cleared.data.relations.related).toEqual([]);
 
     const self = await call("save_issue", { id: "ALP-1", related: ["ALP-1"] });
@@ -240,7 +255,7 @@ describe("MCP issue tools", () => {
     expect(stale.text).toContain("modified since");
     expect(stale.text).toContain("get_issue");
     const current = (await call("get_issue", { id: "ALP-1" })).data.updatedAt;
-    const ok = await call("save_issue", {
+    const ok = await saveThenGet(call, {
       id: "ALP-1",
       title: "mine",
       expectedUpdatedAt: current,
@@ -474,7 +489,7 @@ describe("MCP issue tools", () => {
     const { connect } = await start();
     const call = await connect("agent");
     await call("save_issue", { title: "mover", project: "ALP" });
-    const moved = await call("save_issue", { id: "ALP-1", project: "Beta" });
+    const moved = await saveThenGet(call, { id: "ALP-1", project: "Beta" });
     expect(moved.data).toMatchObject({ identifier: "ALP-1", project: "BET" });
   });
 
@@ -576,13 +591,11 @@ describe("MCP comment tools", () => {
     await agent("save_issue", { title: "t", project: "ALP" });
 
     const top = await agent("save_comment", { issueId: "ALP-1", body: "top" });
-    expect(top.data).toMatchObject({ body: "top", actor: "agent" });
     const reply = await you("save_comment", {
       issueId: "ALP-1",
       body: "re",
       parentId: top.data.id,
     });
-    expect(reply.data.parentId).toBe(top.data.id);
     await agent("save_comment", { issueId: "ALP-1", body: "second" });
 
     const read = await agent("get_issue", { id: "ALP-1" });
@@ -591,6 +604,14 @@ describe("MCP comment tools", () => {
       "re",
       "second",
     ]);
+    expect(read.data.comments[0]).toMatchObject({
+      id: top.data.id,
+      actor: "agent",
+    });
+    expect(read.data.comments[1]).toMatchObject({
+      id: reply.data.id,
+      parentId: top.data.id,
+    });
     expect(read.data.commentCount).toBe(3);
     expect(read.data).not.toHaveProperty("commentsNextCursor");
 
@@ -606,7 +627,10 @@ describe("MCP comment tools", () => {
       id: top.data.id,
       body: "edited",
     });
-    expect(edit.data.body).toBe("edited");
+    expect(edit.data.id).toBe(top.data.id);
+    expect(
+      (await agent("get_issue", { id: "ALP-1" })).data.comments[0].body,
+    ).toBe("edited");
     const foreign = await you("save_comment", {
       id: top.data.id,
       body: "hijack",
@@ -789,8 +813,10 @@ describe("save_issue atomic comment and delta edits", () => {
       comment: "  Picked this up.  ",
     });
     expect(res.isError).toBe(false);
-    expect(res.data.labels).toEqual(["bug"]);
     expect(res.data.commentId).toEqual(expect.any(String));
+    expect((await call("get_issue", { id: "ALP-1" })).data.labels).toEqual([
+      "bug",
+    ]);
     const got = services.issues.get("ALP-1", ["comments", "activity"]);
     expect(got.comments).toHaveLength(1);
     expect(got.comments[0]).toMatchObject({
@@ -961,16 +987,14 @@ describe("save_issue atomic comment and delta edits", () => {
       project: "ALP",
       labels: ["bug", "needs-triage"],
     });
-    const res = await call("save_issue", {
+    const res = await saveThenGet(call, {
       id: "ALP-1",
       addLabels: ["in-review"],
       removeLabels: ["needs-triage"],
     });
     expect(res.isError).toBe(false);
     expect([...res.data.labels].sort()).toEqual(["bug", "in-review"]);
-    // Labels alone return no relations block.
-    expect(res.data.relations).toBeUndefined();
-    const again = await call("save_issue", {
+    const again = await saveThenGet(call, {
       id: "ALP-1",
       addLabels: ["bug"],
       removeLabels: ["feature"],
@@ -990,7 +1014,7 @@ describe("save_issue atomic comment and delta edits", () => {
       blocks: ["ALP-3"],
       related: ["ALP-4"],
     });
-    const res = await call("save_issue", {
+    const res = await saveThenGet(call, {
       id: "ALP-1",
       addBlockedBy: ["ALP-5"],
       removeBlocks: ["ALP-3"],
@@ -1012,14 +1036,14 @@ describe("save_issue atomic comment and delta edits", () => {
     services.labels.create({ name: "bet-too", project: "BET" });
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP" });
-    const delta = await call("save_issue", {
+    const delta = await saveThenGet(call, {
       id: "ALP-1",
       project: "BET",
       addLabels: ["bet-only"],
     });
     expect(delta.isError, delta.text).toBe(false);
     expect(delta.data).toMatchObject({ project: "BET", labels: ["bet-only"] });
-    const replace = await call("save_issue", {
+    const replace = await saveThenGet(call, {
       id: "ALP-2",
       project: "BET",
       labels: ["bet-too"],
@@ -1034,7 +1058,7 @@ describe("save_issue atomic comment and delta edits", () => {
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP", blocks: ["ALP-1"] });
     // ALP-2 blocks ALP-1; flip it so ALP-1 blocks ALP-2.
-    const flip = await call("save_issue", {
+    const flip = await saveThenGet(call, {
       id: "ALP-1",
       addBlocks: ["ALP-2"],
       removeBlockedBy: ["ALP-2"],
@@ -1043,7 +1067,7 @@ describe("save_issue atomic comment and delta edits", () => {
     expect(ids(flip.data.relations.blocks)).toEqual(["ALP-2"]);
     expect(flip.data.relations.blockedBy).toEqual([]);
     // A replace on one side and a delta on the other also removes first.
-    const back = await call("save_issue", {
+    const back = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: ["ALP-2"],
       removeBlocks: ["ALP-2"],
@@ -1093,7 +1117,7 @@ describe("save_issue atomic comment and delta edits", () => {
     const call = await connect("agent");
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP" });
-    const res = await call("save_issue", {
+    const ack = await call("save_issue", {
       title: "c",
       project: "ALP",
       addLabels: ["feature"],
@@ -1101,12 +1125,13 @@ describe("save_issue atomic comment and delta edits", () => {
       addBlocks: ["ALP-2"],
       addRelated: ["ALP-1"],
     });
-    expect(res.isError).toBe(false);
+    expect(ack.isError).toBe(false);
+    expect(ack.data.commentId).toBeUndefined();
+    const res = await call("get_issue", { id: ack.data.identifier });
     expect(res.data.labels).toEqual(["feature"]);
     expect(ids(res.data.relations.blockedBy)).toEqual(["ALP-1"]);
     expect(ids(res.data.relations.blocks)).toEqual(["ALP-2"]);
     expect(ids(res.data.relations.related)).toEqual(["ALP-1"]);
-    expect(res.data.commentId).toBeUndefined();
   });
 });
 
