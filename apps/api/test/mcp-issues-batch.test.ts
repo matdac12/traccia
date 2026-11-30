@@ -165,9 +165,9 @@ describe("batch_create_issues", () => {
       relations: {
         blockedBy: [{ identifier: "ALP-4", title: "API", status: "backlog" }],
         blocks: [{ identifier: "ALP-5", title: "Docs", status: "backlog" }],
-        related: [],
       },
     });
+    expect(items[0].relations.related).toBeUndefined();
     expect(items[1]).toMatchObject({
       status: "todo",
       priority: 2,
@@ -561,7 +561,7 @@ describe("get_issue with ids (batch read)", () => {
       identifier: "ALP-1",
       description: "Full **A**",
       createdBy: "you",
-      children: [{ identifier: "ALP-2", parent: "ALP-1" }],
+      children: [{ identifier: "ALP-2", title: "B", status: "backlog" }],
       relations: {
         blockedBy: [{ identifier: "ALP-2", title: "B", status: "backlog" }],
       },

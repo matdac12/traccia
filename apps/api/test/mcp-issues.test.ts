@@ -199,11 +199,7 @@ describe("MCP issue tools", () => {
       blockedBy: [],
       blocks: [],
     });
-    expect(r3.data.relations).toEqual({
-      blockedBy: [],
-      blocks: [],
-      related: [],
-    });
+    expect(r3.data.relations).toBeUndefined();
   });
 
   it("sets symmetric related links, reads them on both issues and rejects a self-link", async () => {
@@ -233,7 +229,7 @@ describe("MCP issue tools", () => {
     ).toEqual(["ALP-1"]);
 
     const cleared = await saveThenGet(call, { id: "ALP-1", related: [] });
-    expect(cleared.data.relations.related).toEqual([]);
+    expect(cleared.data.relations).toBeUndefined();
 
     const self = await call("save_issue", { id: "ALP-1", related: ["ALP-1"] });
     expect(self.isError).toBe(true);
@@ -1059,10 +1055,10 @@ describe("save_issue atomic comment and delta edits", () => {
     });
     expect(res.isError).toBe(false);
     expect(ids(res.data.relations.blockedBy)).toEqual(["ALP-2", "ALP-5"]);
-    expect(res.data.relations.blocks).toEqual([]);
+    expect(res.data.relations.blocks).toBeUndefined();
     expect(ids(res.data.relations.related)).toEqual(["ALP-5"]);
     const other = await call("get_issue", { id: "ALP-3" });
-    expect(other.data.relations.blockedBy).toEqual([]);
+    expect(other.data.relations?.blockedBy).toBeUndefined();
   });
 
   it("resolves labels against the target project when the same save moves the issue", async () => {
@@ -1101,7 +1097,7 @@ describe("save_issue atomic comment and delta edits", () => {
     });
     expect(flip.isError).toBe(false);
     expect(ids(flip.data.relations.blocks)).toEqual(["ALP-2"]);
-    expect(flip.data.relations.blockedBy).toEqual([]);
+    expect(flip.data.relations.blockedBy).toBeUndefined();
     // A replace on one side and a delta on the other also removes first.
     const back = await saveThenGet(call, {
       id: "ALP-1",
@@ -1110,7 +1106,7 @@ describe("save_issue atomic comment and delta edits", () => {
     });
     expect(back.isError).toBe(false);
     expect(ids(back.data.relations.blockedBy)).toEqual(["ALP-2"]);
-    expect(back.data.relations.blocks).toEqual([]);
+    expect(back.data.relations.blocks).toBeUndefined();
   });
 
   it("rejects mixing replace and delta on one dimension, and remove* on create", async () => {

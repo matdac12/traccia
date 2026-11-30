@@ -12,6 +12,7 @@ import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
 import { createCommentTx } from "../../service/comments.js";
 import {
+  type Issue,
   type IssueDetail,
   type IssueUpdateHook,
   resolveIssue,
@@ -277,7 +278,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           "relations",
         ];
         const issue = services.issues.get(id as string, sections);
-        const refs = loadRefs(db, [issue, ...issue.children]);
+        const refs = loadRefs(db, [issue]);
         return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
   );
@@ -409,10 +410,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       seenIds.add(issue.id);
       found.push(issue);
     }
-    const refs = loadRefs(
-      db,
-      found.flatMap((issue) => [issue, ...issue.children]),
-    );
+    const refs = loadRefs(db, found);
     return {
       items: found.map((issue) =>
         presentIssueDetail(db, issue, include, refs, page),
@@ -574,6 +572,19 @@ export function relationItem(r: {
   return { identifier: r.identifier, title: r.title, status: r.status };
 }
 
+/** A sub-issue in `get_issue`: enough to pick one; get_issue it for the rest. */
+function childItem(c: Issue) {
+  return compactObject({
+    identifier: c.identifier,
+    title: c.title,
+    status: c.status,
+    priority: c.priority || undefined,
+  });
+}
+
+const nonEmpty = <T extends Record<string, unknown>>(obj: T) =>
+  Object.keys(obj).length ? obj : undefined;
+
 /** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
 export type CommentsPage = { limit?: number; cursor?: string };
 
@@ -613,8 +624,9 @@ function pageComments<T extends { id: string; createdAt: string }>(
 
 /**
  * The `get_issue` item: the compact issue with the full description, plus
- * the requested `include` sections. `refs` must cover the issue and its
- * children (the `ids` form loads them once for the whole batch). Comments are
+ * the requested `include` sections, empty ones (and empty relation lists)
+ * omitted. `refs` must cover the issue (the `ids` form loads them once for
+ * the whole batch). Comments are
  * one page (`commentsPage`, default the 3 newest) plus the total and a
  * cursor to older ones; REST and the dashboard still get every comment.
  */
@@ -653,14 +665,16 @@ export function presentIssueDetail(
       ? issue.attachments.map(presentAttachment)
       : undefined,
     children: include.includes("children")
-      ? issue.children.map((c) => compactIssue(c, refs))
+      ? issue.children.map(childItem)
       : undefined,
     relations: include.includes("relations")
-      ? {
-          blockedBy: issue.relations.blockedBy.map(relationItem),
-          blocks: issue.relations.blocks.map(relationItem),
-          related: issue.relations.related.map(relationItem),
-        }
+      ? nonEmpty(
+          compactObject({
+            blockedBy: issue.relations.blockedBy.map(relationItem),
+            blocks: issue.relations.blocks.map(relationItem),
+            related: issue.relations.related.map(relationItem),
+          }),
+        )
       : undefined,
     activity: include.includes("activity")
       ? issue.activity.map((a) => ({

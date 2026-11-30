@@ -107,7 +107,8 @@ export function compactIssue(
     identifier: issue.identifier,
     title: issue.title,
     status: issue.status,
-    priority: issue.priority,
+    // 0 is "no priority": omitted like any empty field.
+    priority: issue.priority || undefined,
     assignee: issue.assignee,
     labels: refs.labelNames.get(issue.id),
     project: refs.projectKeys.get(issue.projectId),
@@ -169,7 +170,8 @@ export function presentComment(c: Comment, commentAttachments: Attachment[]) {
     actor: c.actor,
     parentId: c.parentId,
     createdAt: c.createdAt,
-    updatedAt: c.updatedAt,
+    // Present only once the comment was edited.
+    updatedAt: c.updatedAt === c.createdAt ? undefined : c.updatedAt,
     attachments: commentAttachments.map(presentAttachment),
     deleted: c.deletedAt ? true : undefined,
   });
