@@ -241,10 +241,15 @@ export function registerDocumentTools(
         description: input.description,
         content: bytes,
       });
+      // A compact ack: the stored filename (it may be sanitized), the link and
+      // its snippet; get_document reads the rest.
       const url = urlFor(doc.id);
       return {
-        ...present(doc),
+        id: doc.id,
+        filename: doc.filename,
+        url,
         markdown: markdownFor(doc.mimeType, doc.filename, url),
+        updatedAt: doc.updatedAt,
       };
     },
   );

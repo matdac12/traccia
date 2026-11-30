@@ -50,7 +50,7 @@ export const RETURNS: Record<string, string> = {
   get_document:
     "The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Offsets count UTF-16 code units, and a chunk never splits a surrogate pair, so following `nextOffset` keeps emoji whole. Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.",
   create_document:
-    "The created document (as in `list_documents`) plus `markdown`: a snippet to paste into an issue or comment.",
+    "`{ id, filename, url, markdown, updatedAt }`: `filename` as stored, and `markdown` a snippet to paste into an issue or comment. Read the rest with `get_document`.",
   update_document:
     "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   restore:

@@ -219,15 +219,15 @@ describe("document tools", () => {
       content: "# Hello\n\nworld",
     });
     expect(created.isError).toBe(false);
-    expect(created.data).toMatchObject({
+    expect(created.data.markdown).toContain("[notes.md](");
+
+    const got = await call(agent, "get_document", { id: created.data.id });
+    expect(got.data).toMatchObject({
       filename: "notes.md",
       mimeType: "text/markdown",
       description: "Runbook",
       createdBy: "agent",
     });
-    expect(created.data.markdown).toContain("[notes.md](");
-
-    const got = await call(agent, "get_document", { id: created.data.id });
     expect(got.data.content).toBe("# Hello\n\nworld");
     expect(got.data.url).toContain(`/files/doc/${created.data.id}`);
 
@@ -258,7 +258,6 @@ describe("document tools", () => {
       d.data.id,
     ]);
     expect(list.data.items[0]).toMatchObject({ project: "BET" });
-    expect(d.data.project).toBe("BET");
     const got = await call(agent, "get_document", { id: d.data.id });
     expect(got.data.project).toBe("BET");
   });
@@ -430,8 +429,8 @@ describe("document tools", () => {
       filename: "spec.pdf",
       contentBase64: PDF.toString("base64"),
     });
-    expect(created.data.mimeType).toBe("application/pdf");
     const got = await call(agent, "get_document", { id: created.data.id });
+    expect(got.data.mimeType).toBe("application/pdf");
     expect(got.data.content).toBeUndefined();
     expect(got.data.url).toBeTruthy();
     expect(got.data.sizeBytes).toBe(PDF.length);

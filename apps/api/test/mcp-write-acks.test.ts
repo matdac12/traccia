@@ -106,6 +106,23 @@ describe("compact write acks", () => {
     expect(read.data.body).toBe(LONG);
   });
 
+  it("create_document: id, filename, url, markdown and updatedAt, no description echo", async () => {
+    const { agent } = await setup();
+    const res = await call(agent, "create_document", {
+      project: "ALP",
+      filename: "notes.md",
+      content: "v1",
+      description: LONG.slice(0, 1000),
+    });
+    expect(res.data).toEqual({
+      id: ID,
+      filename: "notes.md",
+      url: expect.stringContaining(`/files/doc/${res.data.id}`),
+      markdown: expect.stringContaining("notes.md"),
+      updatedAt: ISO,
+    });
+  });
+
   it("update_document: id and updatedAt", async () => {
     const { agent } = await setup();
     const doc = await call(agent, "create_document", {

@@ -271,7 +271,7 @@ Add a file to a project's Files. Give exactly one of content (text), contentBase
 | `contentBase64` | string | no |  |
 | `sourceUrl` | string | no |  |
 
-**Returns:** The created document (as in `list_documents`) plus `markdown`: a snippet to paste into an issue or comment.
+**Returns:** `{ id, filename, url, markdown, updatedAt }`: `filename` as stored, and `markdown` a snippet to paste into an issue or comment. Read the rest with `get_document`.
 
 **Profiles:** full, worker
 

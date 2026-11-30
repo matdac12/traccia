@@ -37,9 +37,9 @@ export const mcpServerInstructions = (actor: Actor) =>
     "More:",
     "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text and the 3 newest comments (commentsCursor pages back). Page with nextCursor.",
     "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
-    `- Writes are attributed to: ${actor}.`,
     "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
     "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
+    `- Writes are attributed to: ${actor}.`,
   ].join("\n");
 
 /** The instructions an `agent` token gets (the common case). */

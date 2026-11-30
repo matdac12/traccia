@@ -746,6 +746,27 @@ describe("get_issue comments", () => {
     expect(page2.data).not.toHaveProperty("commentsNextCursor");
   });
 
+  it("breaks createdAt ties by id, so pages split comments made in the same instant", async () => {
+    const { connect, sqlite } = await start();
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "t", project: "ALP" });
+    for (const body of ["a", "b", "c", "d"]) {
+      await agent("save_comment", { issueId: "ALP-1", body });
+    }
+    sqlite
+      .prepare("UPDATE comments SET created_at = ?")
+      .run("2026-01-01T00:00:00.000Z");
+    const page1 = await agent("get_issue", { id: "ALP-1", commentsLimit: 2 });
+    expect(bodies(page1)).toEqual(["c", "d"]);
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsLimit: 2,
+      commentsCursor: page1.data.commentsNextCursor,
+    });
+    expect(bodies(page2)).toEqual(["a", "b"]);
+    expect(page2.data).not.toHaveProperty("commentsNextCursor");
+  });
+
   it("rejects a malformed comments cursor", async () => {
     const { agent } = await sevenComments();
     const res = await agent("get_issue", { id: "ALP-1", commentsCursor: "!!" });

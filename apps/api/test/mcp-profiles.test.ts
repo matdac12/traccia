@@ -139,6 +139,11 @@ describe("MCP server instructions", () => {
     expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);
   });
 
+  it("ends with the actor line", () => {
+    const lines = mcpServerInstructions("you").split("\n");
+    expect(lines.at(-1)).toBe("- Writes are attributed to: you.");
+  });
+
   it("no longer points at whoami or get_issues", () => {
     expect(mcpServerInstructions("agent")).not.toContain("whoami");
     expect(mcpServerInstructions("agent")).not.toContain("get_issues");
