@@ -11,19 +11,40 @@ const FIELD_HINTS: Record<string, string> = {
  * A tool's input object, made strict: an unknown key fails the call (the
  * SDK's default strips it, so a typo like `parent` for `parentId` answered
  * OK and changed nothing). The message hints the usual mix-ups the tool can
- * take, otherwise lists its fields. Returns `schema` unchanged when it has
- * no shape to check against.
+ * take, otherwise lists its fields. A tool without input stays as is; a
+ * schema whose shape cannot be read throws, so strictness never switches
+ * off silently.
  */
 export function strictInput(schema: unknown): unknown {
   const shape = (schema as { _zod?: { def?: { shape?: z.ZodRawShape } } })?._zod
     ?.def?.shape;
-  if (!shape) return schema;
+  if (schema === undefined) return schema;
+  if (!shape) {
+    throw new Error(
+      "MCP tool input schema has no readable shape (SDK internals changed?)",
+    );
+  }
+  return strictObject(shape);
+}
+
+/**
+ * `z.strictObject` with the same refusal as a tool's top level, for nested
+ * argument objects. `refusals` replaces the message for a given unknown key
+ * (e.g. a field that only applies elsewhere).
+ */
+export function strictObject<S extends z.ZodRawShape>(
+  shape: S,
+  refusals: Record<string, string> = {},
+) {
   const fields = Object.keys(shape);
   return z.strictObject(shape, {
-    error: (issue) =>
-      issue.code === "unrecognized_keys"
-        ? unknownFieldsMessage(issue.keys, fields)
-        : undefined,
+    error: (issue) => {
+      if (issue.code !== "unrecognized_keys") return undefined;
+      const special = issue.keys.find((key) => key in refusals);
+      return special
+        ? refusals[special]
+        : unknownFieldsMessage(issue.keys, fields);
+    },
   });
 }
 

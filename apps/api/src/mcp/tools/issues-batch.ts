@@ -7,6 +7,7 @@ import { assertLabelNames, attachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import { patchBlockersTx, patchRelatedTx } from "../../service/relations.js";
 import { toolResult } from "../errors.js";
+import { strictObject } from "../schema.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE } from "./helpers.js";
 import {
@@ -33,7 +34,7 @@ function unique(values: string[] | undefined): string[] | undefined {
 
 // Strict: an unknown field (e.g. save_issue's addLabels) fails instead of
 // vanishing; descriptionEdits gets save_issue's create-time refusal.
-const batchItem = z.strictObject(
+const batchItem = strictObject(
   {
     ref: z
       .string()
@@ -58,13 +59,7 @@ const batchItem = z.strictObject(
     related: issueRefs,
     comment: z.string().trim().min(1).optional(),
   },
-  {
-    error: (issue) =>
-      issue.code === "unrecognized_keys" &&
-      issue.keys.includes("descriptionEdits")
-        ? DESCRIPTION_EDITS_ON_CREATE
-        : undefined,
-  },
+  { descriptionEdits: DESCRIPTION_EDITS_ON_CREATE },
 );
 type BatchItem = z.infer<typeof batchItem>;
 

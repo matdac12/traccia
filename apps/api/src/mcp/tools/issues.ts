@@ -27,6 +27,7 @@ import {
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
+import { strictObject } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
@@ -306,7 +307,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .describe("Markdown; replaces the whole text."),
         descriptionEdits: z
           .array(
-            z.strictObject({ oldText: z.string().min(1), newText: z.string() }),
+            strictObject({ oldText: z.string().min(1), newText: z.string() }),
           )
           .min(1)
           .max(20)

@@ -91,6 +91,27 @@ describe("strict tool input", () => {
     expect(after.data.description).toBe("a a");
   });
 
+  it("hints the field inside a batch_create_issues item too", async () => {
+    const agent = await setup();
+    const res = await call(agent, "batch_create_issues", {
+      items: [{ project: "ALP", title: "C", parent: "ALP-1" }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("'parent' (use 'parentId')");
+    expect(res.text).toContain("at items[0]");
+  });
+
+  it("lists a descriptionEdits item's fields for an unknown key", async () => {
+    const agent = await setup();
+    const res = await call(agent, "save_issue", {
+      id: "ALP-1",
+      descriptionEdits: [{ old: "a", newText: "b" }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Unknown field 'old'");
+    expect(res.text).toContain("Fields: oldText, newText.");
+  });
+
   it("every tool refuses an unknown field", async () => {
     const agent = await setup();
     const { tools } = await agent.listTools();

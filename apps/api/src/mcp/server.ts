@@ -119,7 +119,28 @@ export function createMcpServer(
   registerRestoreTool(server, ctx);
   registerDeleteTool(server, ctx, deps.attachments);
 
+  applyProfile(server, profile);
+  return server;
+}
+
+/**
+ * Narrows the registered tools to `profile`, makes their inputs strict and
+ * trims `tools/list`. Both reach SDK internals; if an upgrade moves them it
+ * throws, so a server never serves every tool or lenient input silently.
+ */
+export function applyProfile(server: McpServer, profile: McpProfile): void {
   const tools = registeredTools(server);
+  const handlers = (
+    server.server as unknown as {
+      _requestHandlers?: Map<string, (...args: never[]) => Promise<unknown>>;
+    }
+  )?._requestHandlers;
+  const list = handlers?.get("tools/list");
+  if (!handlers || !list) {
+    throw new Error(
+      "MCP SDK tools/list handler not found (SDK internals changed?)",
+    );
+  }
   for (const [name, tool] of Object.entries(tools)) {
     if (!inProfile(profile, name, tool.annotations)) {
       delete tools[name];
@@ -131,23 +152,8 @@ export function createMcpServer(
     delete tool.execution;
     tool.inputSchema = strictInput(tool.inputSchema);
   }
-  trimToolList(server);
-
-  return server;
-}
-
-/**
- * Post-processes `tools/list` (paid in every agent's context): drops what
- * carries no information for an agent, see `trimInputSchema`.
- */
-function trimToolList(server: McpServer) {
-  const handlers = (
-    server.server as unknown as {
-      _requestHandlers: Map<string, (...args: never[]) => Promise<unknown>>;
-    }
-  )._requestHandlers;
-  const list = handlers.get("tools/list");
-  if (!list) throw new Error("tools/list handler not found (SDK changed?)");
+  // `tools/list` is paid in every agent's context: drop what carries no
+  // information for an agent (see `trimInputSchema`).
   handlers.set("tools/list", async (...args) => {
     const result = (await list(...args)) as { tools: Tool[] };
     for (const tool of result.tools) trimInputSchema(tool.inputSchema);
@@ -166,22 +172,26 @@ function inProfile(
 
 /**
  * The SDK's registry of tools, keyed by name; `tools/list` and `tools/call`
- * both read it. There is no public accessor, so the tool-list and profile
- * tests fail if an SDK upgrade moves it.
+ * both read it. There is no public accessor: a missing or empty registry
+ * (after every tool was registered) throws.
  */
 function registeredTools(server: McpServer) {
-  return (
-    (
-      server as unknown as {
-        _registeredTools?: Record<
-          string,
-          {
-            execution?: unknown;
-            annotations?: ToolAnnotations;
-            inputSchema?: unknown;
-          }
-        >;
-      }
-    )._registeredTools ?? {}
-  );
+  const tools = (
+    server as unknown as {
+      _registeredTools?: Record<
+        string,
+        {
+          execution?: unknown;
+          annotations?: ToolAnnotations;
+          inputSchema?: unknown;
+        }
+      >;
+    }
+  )._registeredTools;
+  if (!tools || Object.keys(tools).length === 0) {
+    throw new Error(
+      "MCP SDK tool registry not found or empty (SDK internals changed?)",
+    );
+  }
+  return tools;
 }
