@@ -1049,7 +1049,7 @@
   },
   {
     "name": "save_issue",
-    "description": "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
+    "description": "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1066,6 +1066,25 @@
         "description": {
           "description": "Markdown; replaces the whole text.",
           "type": "string"
+        },
+        "descriptionEdits": {
+          "description": "Update only, not with description: exact replacements applied in order; each oldText must match once.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string"
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "oldText",
+              "newText"
+            ]
+          }
         },
         "status": {
           "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). Default: Backlog.",

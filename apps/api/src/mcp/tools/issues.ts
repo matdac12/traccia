@@ -244,7 +244,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     {
       annotations: CREATE_OR_UPDATE,
       description:
-        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
+        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
       inputSchema: {
         id: z.string().optional(),
         title: z.string().optional(),
@@ -253,6 +253,12 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .string()
           .optional()
           .describe("Markdown; replaces the whole text."),
+        descriptionEdits: z
+          .array(z.object({ oldText: z.string(), newText: z.string() }))
+          .optional()
+          .describe(
+            "Update only, not with description: exact replacements applied in order; each oldText must match once.",
+          ),
         status: status.optional().describe(`${STATUS_HELP} Default: Backlog.`),
         priority: priority.optional(),
         estimate: z.number().int().min(0).nullable().optional(),
@@ -322,6 +328,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     title?: string;
     project?: string;
     description?: string;
+    descriptionEdits?: Array<{ oldText: string; newText: string }>;
     status?: string;
     priority?: string | number;
     estimate?: number | null;
@@ -336,7 +343,18 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     edits: SetEdits,
     comment: string | undefined,
   ) {
-    const { title, project: projectRef, expectedUpdatedAt, ...rest } = fields;
+    const {
+      title,
+      project: projectRef,
+      expectedUpdatedAt,
+      descriptionEdits,
+      ...rest
+    } = fields;
+    if (descriptionEdits) {
+      return toolError(
+        "descriptionEdits only applies when updating (with 'id'); pass 'description' to create.",
+      );
+    }
     if (!title || !projectRef) {
       return toolError(
         "Creating an issue requires 'title' and 'project' (key, name, or id). To update an existing issue pass its 'id'.",

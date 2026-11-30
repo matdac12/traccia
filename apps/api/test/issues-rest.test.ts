@@ -314,6 +314,25 @@ describe("issues", () => {
     );
   });
 
+  it("PATCH descriptionEdits edits part of the description; a miss is a 400 with no change", async () => {
+    const t = setup();
+    const a = await t.mk("A", { description: "one two three" });
+    const ok = await t.call("PATCH", `/issues/${a.identifier}`, {
+      body: { descriptionEdits: [{ oldText: "two", newText: "2" }] },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.json.description).toBe("one 2 three");
+    const miss = await t.call("PATCH", `/issues/${a.identifier}`, {
+      body: {
+        title: "B",
+        descriptionEdits: [{ oldText: "two", newText: "x" }],
+      },
+    });
+    expect(miss.status).toBe(400);
+    const after = (await t.call("GET", `/issues/${a.identifier}`)).json;
+    expect([after.title, after.description]).toEqual(["A", "one 2 three"]);
+  });
+
   it("If-Match: stale -> 409 and no change; correct -> 200; body field works too", async () => {
     const t = setup();
     const a = await t.mk("A");

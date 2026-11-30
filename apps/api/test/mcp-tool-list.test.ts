@@ -57,15 +57,17 @@ const WHOAMI = "whoami";
  * TRC-200 added save_issue `comment` and the eight add/remove set fields, 20535 -> 21248;
  * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890;
  * TRC-202 added batch_create_issues and get_issues, 21890 -> 24371;
- * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658).
+ * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658;
+ * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25017).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
- * the exact tool sets are pinned in mcp-profiles.test.ts.
+ * the exact tool sets are pinned in mcp-profiles.test.ts. TRC-207: worker
+ * 18438 -> 18797.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 24658,
-  worker: 18438,
+  full: 25017,
+  worker: 18797,
   readonly: 10017,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);

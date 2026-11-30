@@ -14,6 +14,7 @@ Issues for this project live in Traccia, reached through the `traccia` MCP serve
 - **File related issues in one call.** `batch_create_issues` creates up to 25 issues at once, all or none. Give items a `ref` and point `parentId`, `blockedBy`, `blocks` or `related` at it to link them in the same call. Read several issues with `get_issues` (up to 20 ids).
 - **Change status and say why in one call.** `save_issue` with `status` and `comment` saves both together. Set `In Progress` when you start, `In Review` when a pull request or diff is ready, and `Done` only once the work is verified (tests pass, behaviour checked). Use `Canceled` only when asked.
 - **Edit sets with deltas.** On an existing issue use `addLabels`/`removeLabels`, `addBlockedBy`/`removeBlockedBy` (and `addBlocks`, `addRelated` and their `remove*`). `labels`, `blockedBy`, `blocks` and `related` replace the whole set and drop anything you left out. On an issue others also edit, pass the `updatedAt` you read as `expectedUpdatedAt`.
+- **Edit long descriptions in place.** Pass `descriptionEdits: [{ oldText, newText }]` instead of resending the whole `description`; each `oldText` must match exactly once.
 - **Use labels that already exist.** Check `list_issue_labels` first and never invent a new label.
 - **Reference issues by identifier** (`TRC-123`) in commit messages, pull request titles and comments.
 - **Comment with progress and decisions, not noise.** Record what you chose and why, what is blocked, and what you verified. Do not narrate every step.
