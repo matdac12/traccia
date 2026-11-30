@@ -307,8 +307,8 @@ Result: `tools/list` bytes per profile: `full` 21,092 → 19,748, `worker` 17,74
 
 Server time only: every MCP answer stays byte for byte the same, with no migration and no new index.
 
-- **Servers are reused.** `/mcp` keeps a small pool of built servers per actor and profile (at most 4 idle each). A request takes one for itself alone and returns it when its answer is sent, so a server never serves two requests at once. Services are built once per route, and each server converts its `tools/list` once.
-- **`get_issue` pages comments in SQL**: the requested page and a `COUNT(*)`, instead of loading every comment; comment and issue attachments come from one query. REST and the dashboard still read every comment.
+- **Servers are reused.** `/mcp` keeps a small pool of built servers per actor and profile (at most 4 idle each). A request takes one for itself alone and returns it when its answer is sent, so a server never serves two requests at once. Before it goes back, the client info and capabilities the SDK keeps from an `initialize` are cleared, so nothing from a request outlives it (ADR 0006). Services are built once per route, and each server converts its `tools/list` once.
+- **`get_issue` pages comments in SQL**: the requested page and a `COUNT(*)`, instead of loading every comment; comment and issue attachments come from one query. A `commentsCursor` not in the form answers hand out (for example a lower-case id) still pages in memory, exactly as before. REST and the dashboard still read every comment.
 - **`get_issue` with `ids` batches its reads**: one query resolves all refs, and relations, children and activity load in one query each for the whole batch.
 - **Saves answer from the saved row**: `save_issue` and `batch_create_issues` no longer read the issue again after the write; `list_issue_labels` looks a project name up once per call.
 
