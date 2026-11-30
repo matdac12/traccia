@@ -138,7 +138,7 @@ export function renderToolDocs(tools: Tool[], profiles: ProfileTools): string {
     "",
     `Traccia exposes ${tools.length} tools over MCP. Every tool call is attributed to the actor of the token that made it; the actor is never a tool argument. See [agent-setup.md](agent-setup.md) to connect and [agent-snippet.md](agent-snippet.md) for the workflow agents should follow.`,
     "",
-    "Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted.",
+    "Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted. An argument a tool does not take is refused and nothing changes; the message names the field to use for common mix-ups (`parent` for `parentId`, `state` for `status`, `issue` for `issueId`) or lists the tool's arguments.",
     "",
     "## Profiles",
     "",

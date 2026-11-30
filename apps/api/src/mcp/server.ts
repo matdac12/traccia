@@ -1,8 +1,9 @@
 import type { Actor } from "@traccia/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { AppContainer } from "../rest/env.js";
+import { strictInput } from "./schema.js";
 import {
   type AttachmentToolDeps,
   registerAttachmentTools,
@@ -94,14 +95,42 @@ export function createMcpServer(
 
   const tools = registeredTools(server);
   for (const [name, tool] of Object.entries(tools)) {
-    if (!inProfile(profile, name, tool.annotations)) delete tools[name];
+    if (!inProfile(profile, name, tool.annotations)) {
+      delete tools[name];
+      continue;
+    }
     // The SDK stamps `execution: { taskSupport: "forbidden" }` on every tool,
     // which is what an absent `execution` already means; it costs ~40 bytes
     // per tool in every `tools/list` (TRC-123).
-    else delete tool.execution;
+    delete tool.execution;
+    tool.inputSchema = strictInput(tool.inputSchema);
   }
+  trimToolList(server);
 
   return server;
+}
+
+/**
+ * Post-processes `tools/list`: strict inputs would add a top-level
+ * `additionalProperties: false` to every tool; the refusal message carries
+ * that information when it matters, so the list does not pay for it.
+ */
+function trimToolList(server: McpServer) {
+  const handlers = (
+    server.server as unknown as {
+      _requestHandlers: Map<string, (...args: never[]) => Promise<unknown>>;
+    }
+  )._requestHandlers;
+  const list = handlers.get("tools/list");
+  if (!list) throw new Error("tools/list handler not found (SDK changed?)");
+  handlers.set("tools/list", async (...args) => {
+    const result = (await list(...args)) as { tools: Tool[] };
+    for (const tool of result.tools) {
+      delete (tool.inputSchema as { additionalProperties?: unknown })
+        .additionalProperties;
+    }
+    return result;
+  });
 }
 
 function inProfile(
@@ -124,7 +153,11 @@ function registeredTools(server: McpServer) {
       server as unknown as {
         _registeredTools?: Record<
           string,
-          { execution?: unknown; annotations?: ToolAnnotations }
+          {
+            execution?: unknown;
+            annotations?: ToolAnnotations;
+            inputSchema?: unknown;
+          }
         >;
       }
     )._registeredTools ?? {}
