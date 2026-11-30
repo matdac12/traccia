@@ -414,7 +414,9 @@ describe("get_project briefing", () => {
       s.milestones.create("agent", project.id, {
         name,
         description: `${name} rules`,
+        targetDate: "2026-12-31",
       });
+    // A finished milestone is history: no rules and no target date.
     const finished = rules("Finished");
     issue(finished.id, "done");
     issue(finished.id, "canceled");
@@ -437,6 +439,7 @@ describe("get_project briefing", () => {
       progress: { done: 1, total: 1 },
     });
     expect(byName.Open.description).toBe("Open rules");
+    expect(byName.Open.targetDate).toBe("2026-12-31");
     expect(byName.Empty.description).toBe("Empty rules");
     expect(byName.Canceled.description).toBe("Canceled rules");
 

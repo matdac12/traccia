@@ -20,9 +20,9 @@ import { mcpServices } from "./services.js";
 
 /**
  * Milestone rows as tool output: project name, progress, `deleted` flag.
- * `withDescription: "unfinished"` keeps the description only while issues
- * remain open or none exist yet (finished = at least one non-canceled issue,
- * all of them done).
+ * `withDescription: "unfinished"` keeps the description and target date only
+ * while issues remain open or none exist yet (finished = at least one
+ * non-canceled issue, all of them done).
  */
 export function milestoneView(
   stats: Services["stats"],
@@ -35,21 +35,19 @@ export function milestoneView(
     const p = progress.get(id);
     return !!p && p.total > 0 && p.done === p.total;
   };
-  return rows.map((m) =>
-    compactObject({
+  return rows.map((m) => {
+    const history = options.withDescription === "unfinished" && finished(m.id);
+    return compactObject({
       id: m.id,
       project: projects[m.projectId]?.name,
       name: m.name,
       description:
-        options.withDescription === true ||
-        (options.withDescription === "unfinished" && !finished(m.id))
-          ? m.description
-          : undefined,
-      targetDate: m.targetDate,
+        options.withDescription && !history ? m.description : undefined,
+      targetDate: history ? undefined : m.targetDate,
       progress: progress.get(m.id),
       deleted: m.deletedAt ? true : undefined,
-    }),
-  );
+    });
+  });
 }
 
 export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
