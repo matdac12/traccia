@@ -7,6 +7,10 @@ export const MAX_IDLE_SERVERS = 4;
  * response is done; a server never serves two requests at once. Each key
  * keeps at most `maxIdle` idle servers, so memory stays bounded however
  * bursty the traffic. A request that fails is simply not released.
+ *
+ * A reused server still holds what the last `initialize` told it (client
+ * capabilities and version). Requests are stateless, so tools must never
+ * read those: they may belong to another client.
  */
 export function createServerPool<S>(
   build: (key: string) => S,

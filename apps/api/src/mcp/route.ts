@@ -152,19 +152,26 @@ export function createMcpRoute(
         enableJsonResponse: true,
         maxRequestBodySize: maxBytes,
       });
-      await server.connect(transport);
-      const response = await transport.handleRequest(
-        parseFailed
-          ? new Request(c.req.raw.url, {
-              method: "POST",
-              headers: c.req.raw.headers,
-              body: text,
-            })
-          : c.req.raw,
-        parseFailed ? undefined : { parsedBody: parsed },
-      );
+      let response: Response;
+      try {
+        await server.connect(transport);
+        response = await transport.handleRequest(
+          parseFailed
+            ? new Request(c.req.raw.url, {
+                method: "POST",
+                headers: c.req.raw.headers,
+                body: text,
+              })
+            : c.req.raw,
+          parseFailed ? undefined : { parsedBody: parsed },
+        );
+      } catch (err) {
+        await server.close();
+        throw err;
+      }
       // Stateless: the server keeps no session; once closed it may serve
-      // the next request with the same actor and profile.
+      // the next request with the same actor and profile. A failed request
+      // drops its server instead.
       await server.close();
       servers.release(key, server);
       const ms = performance.now() - started;
