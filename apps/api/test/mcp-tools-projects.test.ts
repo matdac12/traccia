@@ -21,11 +21,10 @@ describe("project tools", () => {
       name: "Alpha",
       description: "# Alpha",
     });
-    expect(created.data).toMatchObject({
-      key: "MAT",
-      name: "Alpha",
-      status: "active",
-    });
+    expect(created.data).toMatchObject({ key: "MAT" });
+    expect(
+      (await call(agent, "get_project", { project: created.data.id })).data,
+    ).toMatchObject({ key: "MAT", name: "Alpha", status: "active" });
 
     const project = app.services.projects.get("Alpha");
     const ms = app.services.milestones.create("agent", project.id, {
@@ -88,7 +87,10 @@ describe("project tools", () => {
       id: data.id,
       status: "paused",
     });
-    expect(upd.data.status).toBe("paused");
+    expect(upd.data).toMatchObject({ id: data.id, key: "ALP" });
+    expect(
+      (await call(agent, "get_project", { project: data.id })).data.status,
+    ).toBe("paused");
     const bad = await call(agent, "save_project", { id: data.id, key: "ZZZ" });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("cannot be changed");
@@ -124,7 +126,7 @@ describe("project tools", () => {
     expect(app.services.projects.get(hinted!).key).toBe("MAT");
 
     // A deleted project no longer holds its key.
-    await call(agent, "delete_project", { project: "BET" });
+    await call(agent, "delete", { type: "project", id: "BET" });
     const reused = await call(agent, "save_project", {
       name: "Beta again",
       key: "BET",
@@ -169,7 +171,7 @@ describe("project tools", () => {
   it("soft-deletes, restores, and blocks agent purge without changing data", async () => {
     const { agent, you } = await setup();
     await call(agent, "save_project", { name: "Alpha" });
-    const del = await call(agent, "delete_project", { project: "Alpha" });
+    const del = await call(agent, "delete", { type: "project", id: "Alpha" });
     expect(del.data).toMatchObject({ type: "project" });
     expect((await call(agent, "list_projects")).data.items).toEqual([]);
     const withDeleted = await call(agent, "list_projects", {
@@ -177,8 +179,9 @@ describe("project tools", () => {
     });
     expect(withDeleted.data.items[0].deleted).toBe(true);
 
-    const denied = await call(agent, "delete_project", {
-      project: "Alpha",
+    const denied = await call(agent, "delete", {
+      type: "project",
+      id: "Alpha",
       purge: true,
     });
     expect(denied.isError).toBe(true);
@@ -194,9 +197,10 @@ describe("project tools", () => {
     expect(restored.data).toMatchObject({ type: "project" });
     expect((await call(agent, "list_projects")).data.items).toHaveLength(1);
 
-    await call(you, "delete_project", { project: "Alpha" });
-    const purged = await call(you, "delete_project", {
-      project: "Alpha",
+    await call(you, "delete", { type: "project", id: "Alpha" });
+    const purged = await call(you, "delete", {
+      type: "project",
+      id: "Alpha",
       purge: true,
     });
     expect(purged.isError).toBe(false);
@@ -408,7 +412,11 @@ describe("milestone tools", () => {
       name: "M1",
       targetDate: "2026-12-01",
     });
-    expect(m.data).toMatchObject({
+    const alphaM = async () =>
+      (await call(agent, "list_milestones", { project: "Alpha" })).data
+        .items[0];
+    expect(await alphaM()).toMatchObject({
+      id: m.data.id,
       project: "Alpha",
       name: "M1",
       targetDate: "2026-12-01",
@@ -422,8 +430,9 @@ describe("milestone tools", () => {
       targetDate: null,
       name: "M1b",
     });
-    expect(upd.data.name).toBe("M1b");
-    expect(upd.data.targetDate).toBeUndefined();
+    expect(upd.data.id).toBe(m.data.id);
+    expect((await alphaM()).name).toBe("M1b");
+    expect((await alphaM()).targetDate).toBeUndefined();
 
     await call(agent, "save_milestone", {
       id: m.data.id,
@@ -478,12 +487,16 @@ describe("milestone tools", () => {
       title: "t",
       milestoneId: m.data.id,
     });
-    const del = await call(agent, "delete_milestone", { id: m.data.id });
+    const del = await call(agent, "delete", {
+      type: "milestone",
+      id: m.data.id,
+    });
     expect(del.isError).toBe(false);
     expect(app.services.issues.get(issue.id).milestoneId).toBeNull();
     expect((await call(agent, "list_milestones")).data.items).toEqual([]);
 
-    const denied = await call(agent, "delete_milestone", {
+    const denied = await call(agent, "delete", {
+      type: "milestone",
       id: m.data.id,
       purge: true,
     });
@@ -499,10 +512,15 @@ describe("milestone tools", () => {
       id: m.data.id,
     });
     expect(back.isError).toBe(false);
-    await call(you, "delete_milestone", { id: m.data.id });
+    await call(you, "delete", { type: "milestone", id: m.data.id });
     expect(
-      (await call(you, "delete_milestone", { id: m.data.id, purge: true }))
-        .isError,
+      (
+        await call(you, "delete", {
+          type: "milestone",
+          id: m.data.id,
+          purge: true,
+        })
+      ).isError,
     ).toBe(false);
   });
 });

@@ -275,3 +275,15 @@ Milestone **P13 Agent-First MCP**, eight repo steps in dependency order. Steps w
 6. **06 — Document ergonomics: FTS5, chunked reads, inline images, in-place text edits** *(blocked by 05; parallel with 02–04)*.
 7. **07 — 1-call project briefing on `get_project`** *(blocked by 02, 05, 06)*.
 8. **08 — Docs, snapshots, size budgets, and full verification** *(blocked by 04, 07)*.
+
+## Addendum: Lean MCP
+
+Usage data after P13 showed that a handful of tools carry almost all calls, several were never called, and most response bytes went to reading comments and to write tools echoing what the agent had just sent. The lean pass changes the MCP surface only; REST, the dashboard and the desktop app keep their behavior (the dashboard still shows every comment).
+
+- **One `delete` tool** replaces `delete_issue`, `delete_comment`, `delete_attachment`, `delete_memory`, `delete_document`, `delete_milestone` and `delete_project`: `{ type, id, purge? }`, the same soft-delete and purge rules per type, `full` profile only. `restore` is unchanged.
+- **No `whoami`.** The `initialize` instructions end with the actor the token writes as. `GET /v1/me` still reports a token's actor and name.
+- **`get_issue` returns the 3 newest comments** (listed oldest first) with `commentCount`; `commentsLimit` (up to 50) and `commentsCursor` (from `commentsNextCursor`) page back. `list_comments` is gone.
+- **`get_issue` reads many**: `ids` (up to 20) replaces `get_issues`, with the same `{ items, notFound }` answer and comment paging; exactly one of `id` or `ids`.
+- **Write tools answer with compact acks**: `save_issue` and `batch_create_issues` items `{ identifier, status, updatedAt, commentId? }`; `save_comment`, `save_memory`, `update_document`, `save_milestone` `{ id, updatedAt }`; `save_project` `{ id, key, updatedAt }`. Read tools show what was stored.
+
+Result: 32 → 23 tools. `tools/list` bytes per profile: `full` 25,058 → 21,065 (23 tools), `worker` 18,838 → 17,719 (18), `readonly` 10,017 → 8,898 (11). On an issue with 172 comments, a default `get_issue` answer went from about 75 KB to under 3 KB. The tool-list snapshot and per-profile budgets in `apps/api/test/mcp-tool-list.test.ts` record each step.

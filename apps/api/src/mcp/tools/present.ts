@@ -123,6 +123,26 @@ export function compactIssue(
   });
 }
 
+/**
+ * What `save_issue` and `batch_create_issues` answer: enough to chain the
+ * next call (`updatedAt` is the next `expectedUpdatedAt`), no echo of what
+ * the agent sent.
+ */
+export function issueAck(issue: Issue, commentId?: string) {
+  return compactObject({
+    identifier: issue.identifier,
+    status: issue.status,
+    updatedAt: issue.updatedAt,
+    commentId,
+  });
+}
+
+/** What the other create/update tools answer: the id and the new `updatedAt`. */
+export const ack = (row: { id: string; updatedAt: string }) => ({
+  id: row.id,
+  updatedAt: row.updatedAt,
+});
+
 export function compactIssues(
   db: Db,
   rows: Array<Parameters<typeof compactIssue>[0]>,

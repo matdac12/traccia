@@ -2,35 +2,24 @@ import { type Actor, ServiceError } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { createCommentTx } from "../../service/comments.js";
-import {
-  type Issue,
-  type IssueDetail,
-  resolveIssue,
-} from "../../service/issues.js";
+import { type Issue, resolveIssue } from "../../service/issues.js";
 import { assertLabelNames, attachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
-import {
-  loadRelations,
-  patchBlockersTx,
-  patchRelatedTx,
-} from "../../service/relations.js";
+import { patchBlockersTx, patchRelatedTx } from "../../service/relations.js";
 import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
-import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
+import { CREATE_OR_UPDATE } from "./helpers.js";
 import {
-  INCLUDES,
-  presentIssueDetail,
+  DESCRIPTION_EDITS_ON_CREATE,
   priority,
-  relationItem,
   resolveMilestoneRef,
   STATUS_HELP,
 } from "./issues.js";
-import { compactIssue, compactObject, loadRefs } from "./present.js";
+import { compactObject, issueAck } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
 export const MAX_BATCH_CREATE = 25;
-export const MAX_BATCH_GET = 20;
 
 /** Per item, for each of labels, blockedBy, blocks and related. */
 export const MAX_ITEM_REFS = 50;
@@ -42,8 +31,10 @@ function unique(values: string[] | undefined): string[] | undefined {
   return values && [...new Set(values)];
 }
 
-const batchItem = z
-  .object({
+// Strict: an unknown field (e.g. save_issue's addLabels) fails instead of
+// vanishing; descriptionEdits gets save_issue's create-time refusal.
+const batchItem = z.strictObject(
+  {
     ref: z
       .string()
       .trim()
@@ -66,9 +57,15 @@ const batchItem = z
     blocks: issueRefs,
     related: issueRefs,
     comment: z.string().trim().min(1).optional(),
-  })
-  // An unknown field (e.g. save_issue's addLabels) fails instead of vanishing.
-  .strict();
+  },
+  {
+    error: (issue) =>
+      issue.code === "unrecognized_keys" &&
+      issue.keys.includes("descriptionEdits")
+        ? DESCRIPTION_EDITS_ON_CREATE
+        : undefined,
+  },
+);
 type BatchItem = z.infer<typeof batchItem>;
 
 /** Items whose `ref` points at them, by ref. Duplicate refs are an error. */
@@ -247,86 +244,17 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
           },
         );
 
-        const refs = loadRefs(db, made);
+        // Re-read: labels, relations and comments move updatedAt after create.
         return toolResult({
-          items: items.map((item, i) => {
-            const issue = made[i] as Issue;
-            const withRelations =
-              item.blockedBy !== undefined ||
-              item.blocks !== undefined ||
-              item.related !== undefined;
-            const r = withRelations ? loadRelations(db, issue.id) : undefined;
-            return compactObject({
+          items: items.map((item, i) =>
+            compactObject({
               ref: item.ref,
-              ...compactIssue(issue, refs),
-              relations: r && {
-                blockedBy: r.blockedBy.map(relationItem),
-                blocks: r.blocks.map(relationItem),
-                related: r.related.map(relationItem),
-              },
-              commentId: commentIds[i],
-            });
-          }),
-        });
-      }),
-  );
-
-  server.registerTool(
-    "get_issues",
-    {
-      annotations: READ_ONLY,
-      description: `Get up to ${MAX_BATCH_GET} issues in one call, each shaped like get_issue. \`include\` defaults to children, relations (add 'comments' etc. explicitly). Unknown or deleted ids go to notFound.`,
-      inputSchema: {
-        ids: z
-          .array(z.string())
-          .min(1)
-          .max(MAX_BATCH_GET)
-          .describe("Issue identifiers (ABC-123) or ids."),
-        include: z.array(z.enum(INCLUDES)).optional(),
-      },
-    },
-    ({ ids, include = ["relations", "children"] }) =>
-      runLogged(ctx, "get_issues", () => {
-        /** The issue, or undefined if `ref` names no live issue. */
-        const find = (ref: string): IssueDetail | undefined => {
-          try {
-            return services.issues.get(ref, include);
-          } catch (err) {
-            if (err instanceof ServiceError && err.code === "not_found") {
-              return undefined;
-            }
-            throw err;
-          }
-        };
-        const seenKeys = new Set<string>();
-        const seenIds = new Set<string>();
-        const found: IssueDetail[] = [];
-        const notFound: string[] = [];
-        for (const ref of ids) {
-          // Case-insensitive: identifiers are, and stored ULIDs are upper
-          // case, so a lower-case ULID is retried upper-cased.
-          const key = ref.toUpperCase();
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-          const issue = find(ref) ?? (key === ref ? undefined : find(key));
-          if (!issue) {
-            notFound.push(ref);
-            continue;
-          }
-          // An identifier and the ULID of the same issue count once.
-          if (seenIds.has(issue.id)) continue;
-          seenIds.add(issue.id);
-          found.push(issue);
-        }
-        const refs = loadRefs(
-          db,
-          found.flatMap((issue) => [issue, ...issue.children]),
-        );
-        return toolResult({
-          items: found.map((issue) =>
-            presentIssueDetail(db, issue, include, refs),
+              ...issueAck(
+                resolveIssue(db, (made[i] as Issue).id),
+                commentIds[i],
+              ),
+            }),
           ),
-          ...compactObject({ notFound }),
         });
       }),
   );

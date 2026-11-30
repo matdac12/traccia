@@ -17,7 +17,7 @@ cd /opt/tracker && docker compose exec -T api node dist/traccia.js token create 
 
 The plaintext is printed once and cannot be shown again. Use `--actor agent` for agents. Only the dashboard's own token is `you`. Run `token list` (no secrets shown) and `token revoke <id>` the same way, replacing `token create ...`; revoking cuts a token off immediately.
 
-Name each token `<tool>-<machine>`, one per tool and machine, for example `claude-code-mac`, `codex-windows`, `opencode-mac` or `opencode-windows`. The name shows up as `tokenName` in `whoami` and in write attribution, and lets you revoke one tool on one machine alone.
+Name each token `<tool>-<machine>`, one per tool and machine, for example `claude-code-mac`, `codex-windows`, `opencode-mac` or `opencode-windows`. The name shows up in `token list` and in `GET /v1/me`, and lets you revoke one tool on one machine alone.
 
 ### Scoped tokens (Parla)
 
@@ -114,7 +114,7 @@ Authorization = "Bearer <paste the token>"
 '@
 ```
 
-Check it: `codex mcp list` should list `traccia` with auth `Bearer token`, or `/mcp` inside a Codex session. Verified end to end on Windows (Codex 0.160.0): `codex exec` calling `whoami` returned `{"actor":"agent","tokenName":"codex-windows"}`.
+Check it: `codex mcp list` should list `traccia` with auth `Bearer token`, or `/mcp` inside a Codex session. Verified end to end on Windows (Codex 0.160.0): `codex exec` calling `whoami` (an MCP tool since removed; see section 7) returned `{"actor":"agent","tokenName":"codex-windows"}`.
 
 Codex also logs `` `mcp` is ignored `` if the config has an `[mcp]` table; that table is not a recognised setting in 0.160.0 and is harmless. Only the `[mcp_servers.*]` entries matter.
 
@@ -157,7 +157,7 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 Because the token comes from the file, it works from a GUI launch too, with no `TRACCIA_TOKEN` variable. If you prefer, `{env:TRACCIA_TOKEN}` works in the same position, but then the variable must be set in whatever environment launches OpenCode.
 
-Check it: `opencode mcp list` should show `traccia` as `connected`. If it says `needs authentication`, the server rejected the token (OpenCode treats a 401 as a request to start OAuth, which Traccia does not offer): fix the token as in Troubleshooting, do not run `opencode mcp auth`. Verified end to end on OpenCode 1.18.34 on macOS (`opencode-mac`) and Windows native PowerShell (`opencode-windows`): `whoami` returned the expected `tokenName`.
+Check it: `opencode mcp list` should show `traccia` as `connected`. If it says `needs authentication`, the server rejected the token (OpenCode treats a 401 as a request to start OAuth, which Traccia does not offer): fix the token as in Troubleshooting, do not run `opencode mcp auth`. Verified end to end on OpenCode 1.18.34 on macOS (`opencode-mac`) and Windows native PowerShell (`opencode-windows`): `whoami` (since removed; see section 7) returned the expected `tokenName`.
 
 ## 6. GUI-launched agents
 
@@ -165,13 +165,13 @@ Agents started from a desktop app, an IDE, or a launcher (rather than from a ter
 
 ## 7. Verify
 
-Start a new agent session (environment changes apply only to new processes) and ask it to call `whoami`. Expect:
+Start a new agent session (environment changes apply only to new processes) and ask it to call `list_projects`; a list (even an empty one) means the token works. The server's instructions, which the agent receives on connect, end with the actor its writes are recorded as:
 
-```json
-{ "actor": "agent", "tokenName": "opencode-mac" }
+```text
+- Writes are attributed to: agent.
 ```
 
-The `actor` and `tokenName` must match the token you created. The `tokenName` should follow the `<tool>-<machine>` convention above. Then ask for `list_projects` to confirm reads work.
+The actor must match the token you created (`agent` for every agent token). To check a token itself, outside any agent, `GET /v1/me` with it as the bearer token returns `{ "actor": "agent", "tokenName": "opencode-mac" }`; the `tokenName` should follow the `<tool>-<machine>` convention above. (Earlier versions had a `whoami` MCP tool for this; the verification notes below still mention it.)
 
 ## Optional: a smaller tool set with `?profile=`
 

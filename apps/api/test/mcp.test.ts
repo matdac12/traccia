@@ -67,28 +67,21 @@ const initialize = {
 };
 
 describe("MCP endpoint", () => {
-  it("initializes, lists tools and calls whoami with the token's actor", async () => {
+  it("initializes, lists tools and names the token's actor in the instructions", async () => {
     const { connect, agent, you } = await start();
     const client = await connect(agent.token);
     expect(client.getServerVersion()?.name).toBe("traccia");
 
     // The exact tool list is pinned in mcp-tool-list.test.ts.
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(32);
-
-    const res = await client.callTool({ name: "whoami", arguments: {} });
-    expect(res.isError).toBeFalsy();
-    expect(res.structuredContent).toEqual({
-      actor: "agent",
-      tokenName: "claude-code",
-    });
+    expect(tools).toHaveLength(23);
+    expect(tools.map((t) => t.name)).not.toContain("whoami");
+    expect(client.getInstructions()).toContain(
+      "Writes are attributed to: agent.",
+    );
 
     const other = await connect(you.token);
-    const res2 = await other.callTool({ name: "whoami", arguments: {} });
-    expect(res2.structuredContent).toEqual({
-      actor: "you",
-      tokenName: "dashboard",
-    });
+    expect(other.getInstructions()).toContain("Writes are attributed to: you.");
   });
 
   it("reports unknown tools as an error result", async () => {
@@ -104,16 +97,16 @@ describe("MCP endpoint", () => {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "whoami", arguments: {} },
+      params: { name: "list_projects", arguments: {} },
     };
     for (const _ of [1, 2]) {
       const res = await post(call, agent.token);
       expect(res.status).toBe(200);
       expect(res.headers.get("mcp-session-id")).toBeNull();
       const body = (await res.json()) as {
-        result: { structuredContent: { actor: string } };
+        result: { structuredContent: { items: unknown[] } };
       };
-      expect(body.result.structuredContent.actor).toBe("agent");
+      expect(body.result.structuredContent.items).toEqual([]);
     }
   });
 
@@ -167,7 +160,7 @@ describe("MCP endpoint", () => {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "whoami", arguments: { blob } },
+        params: { name: "list_projects", arguments: { blob } },
       },
       agent.token,
     );
@@ -182,7 +175,7 @@ describe("MCP endpoint", () => {
         jsonrpc: "2.0",
         id: 4,
         method: "tools/call",
-        params: { name: "whoami", arguments: { blob } },
+        params: { name: "list_projects", arguments: { blob } },
       },
       agent.token,
     );

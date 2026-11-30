@@ -84,6 +84,21 @@ function snapshot(sqlite: { prepare(sql: string): { all(): unknown[] } }) {
 
 const ids = (rs: Array<{ identifier: string }>) => rs.map((r) => r.identifier);
 
+/**
+ * batch_create_issues answers with compact acks; read the created issues
+ * back (in ack order) to check what the batch stored.
+ */
+async function readBack(
+  call: Awaited<ReturnType<typeof start>>["call"],
+  acks: Array<{ identifier: string }>,
+) {
+  const res = await call("get_issue", {
+    ids: ids(acks),
+    include: ["relations"],
+  });
+  return res.data.items;
+}
+
 describe("batch_create_issues", () => {
   it("creates a linked tree with forward and backward refs in one call", async () => {
     const { call, services } = await start();
@@ -126,22 +141,24 @@ describe("batch_create_issues", () => {
     });
     expect(res.isError, res.text).toBe(false);
     expect(JSON.parse(res.text)).toEqual(res.data);
-    const items = res.data.items;
-    // Input order; the parent is inserted before its children.
+    const acks = res.data.items;
+    expect(acks.map((i: { ref?: string }) => i.ref)).toEqual([
+      "child",
+      "epic",
+      "api",
+      undefined,
+    ]);
+    // Input order; sequential identifiers, parent first.
+    expect(ids(acks)).toEqual(["ALP-3", "ALP-2", "ALP-4", "ALP-5"]);
+    expect(acks[1].commentId).toEqual(expect.any(String));
+    expect(acks[0].commentId).toBeUndefined();
+    const items = await readBack(call, acks);
     expect(items.map((i: { title: string }) => i.title)).toEqual([
       "Child",
       "Epic",
       "API",
       "Docs",
     ]);
-    expect(items.map((i: { ref?: string }) => i.ref)).toEqual([
-      "child",
-      "epic",
-      "api",
-      undefined,
-    ]);
-    // Sequential identifiers, parent first.
-    expect(ids(items)).toEqual(["ALP-3", "ALP-2", "ALP-4", "ALP-5"]);
     expect(items[0]).toMatchObject({
       parent: "ALP-2",
       labels: ["bug"],
@@ -157,10 +174,7 @@ describe("batch_create_issues", () => {
       milestone: "M1",
       estimate: 5,
       assignee: "agent",
-      commentId: expect.any(String),
     });
-    expect(items[1].relations).toBeUndefined();
-    expect(items[0].commentId).toBeUndefined();
     expect(items[2]).toMatchObject({
       parent: "ALP-2",
       relations: {
@@ -177,7 +191,7 @@ describe("batch_create_issues", () => {
     expect(epic.createdBy).toBe("agent");
     expect(epic.description).toBe("Epic **body**");
     expect(epic.comments[0]).toMatchObject({
-      id: items[1].commentId,
+      id: acks[1].commentId,
       body: "Filed from the plan.",
       actor: "agent",
     });
@@ -202,7 +216,7 @@ describe("batch_create_issues", () => {
       ],
     });
     expect(ok.isError, ok.text).toBe(false);
-    expect(ok.data.items[1]).toMatchObject({
+    expect((await readBack(call, ok.data.items))[1]).toMatchObject({
       parent: "ALP-1",
       relations: { related: [{ identifier: "ALP-1" }] },
     });
@@ -216,6 +230,26 @@ describe("batch_create_issues", () => {
     expect(snapshot(sqlite)).toEqual(before);
   });
 
+  it("refuses descriptionEdits on an item, naming it, like save_issue create", async () => {
+    const { call, sqlite } = await start();
+    const before = snapshot(sqlite);
+    const res = await call("batch_create_issues", {
+      items: [
+        { ref: "a", project: "ALP", title: "A" },
+        {
+          ref: "b",
+          project: "ALP",
+          title: "B",
+          descriptionEdits: [{ oldText: "x", newText: "y" }],
+        },
+      ],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("descriptionEdits only applies when updating");
+    expect(res.text).toContain("at items[1]");
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
   it("supports three levels of nesting inside one batch", async () => {
     const { call } = await start();
     const res = await call("batch_create_issues", {
@@ -226,7 +260,8 @@ describe("batch_create_issues", () => {
       ],
     });
     expect(res.isError, res.text).toBe(false);
-    expect(res.data.items.map((i: { parent?: string }) => i.parent)).toEqual([
+    const items = await readBack(call, res.data.items);
+    expect(items.map((i: { parent?: string }) => i.parent)).toEqual([
       "ALP-2",
       "ALP-1",
       undefined,
@@ -446,15 +481,58 @@ describe("batch_create_issues", () => {
     const worker = await start("?profile=worker");
     const names = (await worker.client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("batch_create_issues");
-    expect(names).toContain("get_issues");
     const readonly = await start("?profile=readonly");
     const ro = (await readonly.client.listTools()).tools.map((t) => t.name);
-    expect(ro).toContain("get_issues");
     expect(ro).not.toContain("batch_create_issues");
   });
 });
 
-describe("get_issues", () => {
+describe("get_issue with ids (batch read)", () => {
+  it("takes exactly one of id and ids", async () => {
+    const { call, services } = await start();
+    services.issues.create("you", { project: "ALP", title: "A" });
+    const both = await call("get_issue", { id: "ALP-1", ids: ["ALP-1"] });
+    expect(both.isError).toBe(true);
+    expect(both.text).toContain("exactly one of 'id' or 'ids'");
+    const neither = await call("get_issue", {});
+    expect(neither.isError).toBe(true);
+    expect(neither.text).toContain("exactly one of 'id' or 'ids'");
+  });
+
+  it("replaces get_issues", async () => {
+    const { call } = await start();
+    const res = await call("get_issues", { ids: ["ALP-1"] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Tool get_issues not found");
+  });
+
+  it("pages each issue's comments like the single form", async () => {
+    const { call, services } = await start();
+    const a = services.issues.create("you", { project: "ALP", title: "A" });
+    for (const body of ["1", "2", "3", "4", "5"]) {
+      services.comments.create("you", a.id, { body });
+    }
+    const page1 = await call("get_issue", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+    });
+    const item = page1.data.items[0];
+    expect(item.comments.map((c: { body: string }) => c.body)).toEqual([
+      "3",
+      "4",
+      "5",
+    ]);
+    expect(item.commentCount).toBe(5);
+    const page2 = await call("get_issue", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+      commentsCursor: item.commentsNextCursor,
+    });
+    expect(
+      page2.data.items[0].comments.map((c: { body: string }) => c.body),
+    ).toEqual(["1", "2"]);
+  });
+
   it("returns found issues in order, deduplicated, with notFound for the rest", async () => {
     const { call, services } = await start();
     const a = services.issues.create("you", {
@@ -472,7 +550,7 @@ describe("get_issues", () => {
     services.comments.create("you", a.id, { body: "hello" });
     await services.trash.delete("you", "issue", gone.id, { purge: false });
 
-    const res = await call("get_issues", {
+    const res = await call("get_issue", {
       ids: ["alp-2", "ALP-1", "ALP-2", "ALP-99", gone.identifier, a.id],
     });
     expect(res.isError, res.text).toBe(false);
@@ -494,7 +572,7 @@ describe("get_issues", () => {
     expect(first.activity).toBeUndefined();
     expect(second).toMatchObject({ parent: "ALP-1" });
 
-    const explicit = await call("get_issues", {
+    const explicit = await call("get_issue", {
       ids: ["ALP-1"],
       include: ["comments"],
     });
@@ -510,28 +588,28 @@ describe("get_issues", () => {
       id: "ALP-1",
       include: ["relations", "children"],
     });
-    const batch = await call("get_issues", { ids: ["ALP-1"] });
+    const batch = await call("get_issue", { ids: ["ALP-1"] });
     expect(batch.data.items[0]).toEqual(single.data);
   });
 
   it("succeeds with only notFound and rejects more than 20 ids", async () => {
     const { call } = await start();
-    const none = await call("get_issues", { ids: ["ALP-1"] });
+    const none = await call("get_issue", { ids: ["ALP-1"] });
     expect(none.isError).toBe(false);
     expect(none.data).toEqual({ items: [], notFound: ["ALP-1"] });
 
-    const many = await call("get_issues", {
+    const many = await call("get_issue", {
       ids: Array.from({ length: 21 }, (_, i) => `ALP-${i + 1}`),
     });
     expect(many.isError).toBe(true);
-    expect((await call("get_issues", { ids: [] })).isError).toBe(true);
+    expect((await call("get_issue", { ids: [] })).isError).toBe(true);
   });
 
   it("matches ids case-insensitively, first-seen order, no false notFound", async () => {
     const { call, services } = await start();
     const a = services.issues.create("you", { project: "ALP", title: "A" });
     services.issues.create("you", { project: "ALP", title: "B" });
-    const res = await call("get_issues", {
+    const res = await call("get_issue", {
       ids: [a.id.toLowerCase(), "alp-2", a.id, "ALP-2"],
     });
     expect(ids(res.data.items)).toEqual(["ALP-1", "ALP-2"]);

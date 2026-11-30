@@ -12,7 +12,7 @@ Issues and specs for this repo live in Traccia (this project's own tracker, self
 - **Search before you create**: `list_issues` with `query` and `project: TRC`; comment on an existing issue instead of filing a duplicate.
 - **Create an issue**: `save_issue` with `project: TRC`, a title and a markdown description (real newlines, no escaped `\n`).
 - **Create linked issues**: `batch_create_issues` (up to 25, all or none); `ref` keys let items point at each other as parent, blocker or related.
-- **Read an issue**: `get_issue` by identifier (e.g. `TRC-123`); comments are included. `get_issues` reads up to 20 at once.
+- **Read an issue**: `get_issue` by identifier (e.g. `TRC-123`) returns the description, the 3 newest comments and `commentCount`; pass the returned `commentsNextCursor` as `commentsCursor` for older ones. With `ids` it reads up to 20 issues at once.
 - **List/search issues**: `list_issues`, filtered by project, label or status.
 - **Comment**: `save_comment`, or `comment` on `save_issue` to change status and explain it in one call.
 - **Apply / remove labels**: `save_issue` with `addLabels` / `removeLabels` (`labels` replaces the whole set); labels must already exist (`list_issue_labels`; see `docs/agents/triage-labels.md`). Blockers work the same way: `addBlockedBy` / `removeBlockedBy`.

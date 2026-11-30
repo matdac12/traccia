@@ -3,7 +3,10 @@ import { serve } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { MCP_SERVER_INSTRUCTIONS } from "../src/mcp/server.js";
+import {
+  MCP_SERVER_INSTRUCTIONS,
+  mcpServerInstructions,
+} from "../src/mcp/server.js";
 import { createToken } from "../src/service/tokens.js";
 import { createTestApp } from "./helpers/test-app.js";
 
@@ -24,11 +27,8 @@ const DELETE = { ...CREATE, destructiveHint: true };
 
 /** Spec §2.1: every registered tool. */
 const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
-  whoami: READ,
   list_issues: READ,
   get_issue: READ,
-  get_issues: READ,
-  list_comments: READ,
   get_attachment: READ,
   list_memories: READ,
   get_memory: READ,
@@ -49,17 +49,11 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   save_issue_label: CREATE,
   update_document: IDEMPOTENT_WRITE,
   restore: IDEMPOTENT_WRITE,
-  delete_issue: DELETE,
-  delete_comment: DELETE,
-  delete_attachment: DELETE,
-  delete_memory: DELETE,
-  delete_document: DELETE,
-  delete_project: DELETE,
-  delete_milestone: DELETE,
+  delete: DELETE,
 };
 
 /**
- * Spec §2.3 `readonly`: the 14 tools with `readOnlyHint: true`. The server
+ * Spec §2.3 `readonly`: the 11 tools with `readOnlyHint: true`. The server
  * admits every such tool on its own; spelling the list out makes a new read
  * tool fail these tests until it is added here on purpose.
  */
@@ -67,20 +61,17 @@ const READONLY_TOOLS = [
   "get_attachment",
   "get_document",
   "get_issue",
-  "get_issues",
   "get_memory",
   "get_project",
-  "list_comments",
   "list_documents",
   "list_issue_labels",
   "list_issues",
   "list_memories",
   "list_milestones",
   "list_projects",
-  "whoami",
 ];
 
-/** Spec §2.3 `worker`: the 14 readonly tools plus the 7 everyday writes. */
+/** Spec §2.3 `worker`: the 11 readonly tools plus the 7 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "batch_create_issues",
@@ -137,13 +128,25 @@ describe("MCP tool annotations", () => {
 });
 
 describe("MCP server instructions", () => {
-  it("returns the instructions on initialize", async () => {
+  it("returns the instructions on initialize, naming the token's actor", async () => {
     const c = await connect();
-    expect(c.getInstructions()).toBe(MCP_SERVER_INSTRUCTIONS);
+    expect(c.getInstructions()).toBe(mcpServerInstructions("agent"));
+    expect(c.getInstructions()).toContain("Writes are attributed to: agent.");
   });
 
   it("stays within 1,500 characters", () => {
     expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+    expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);
+  });
+
+  it("ends with the actor line", () => {
+    const lines = mcpServerInstructions("you").split("\n");
+    expect(lines.at(-1)).toBe("- Writes are attributed to: you.");
+  });
+
+  it("no longer points at whoami or get_issues", () => {
+    expect(mcpServerInstructions("agent")).not.toContain("whoami");
+    expect(mcpServerInstructions("agent")).not.toContain("get_issues");
   });
 
   it("points partial description changes at descriptionEdits", () => {
@@ -166,7 +169,7 @@ describe("MCP server instructions", () => {
       "addLabels",
       "addBlockedBy",
       "batch_create_issues",
-      "get_issues",
+      "get_issue ids",
       "list_issue_labels",
       "expectedUpdatedAt",
       "restore",
@@ -192,7 +195,7 @@ describe("MCP profiles", () => {
   it("serves only read-only tools for profile=readonly", async () => {
     const names = await toolNames(await connect("?profile=readonly"));
     expect([...names].sort()).toEqual(READONLY_TOOLS);
-    expect(names).toHaveLength(14);
+    expect(names).toHaveLength(11);
   });
 
   it("serves exactly the tools annotated read-only for profile=readonly", () => {
@@ -205,7 +208,7 @@ describe("MCP profiles", () => {
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
-    expect(names).toHaveLength(21);
+    expect(names).toHaveLength(18);
   });
 
   it("keeps the full registration order within a profile", async () => {
@@ -218,8 +221,8 @@ describe("MCP profiles", () => {
 
   it.each([
     ["readonly", "save_issue"],
-    ["readonly", "delete_issue"],
-    ["worker", "delete_issue"],
+    ["readonly", "delete"],
+    ["worker", "delete"],
     ["worker", "restore"],
     ["worker", "save_project"],
     ["worker", "save_milestone"],

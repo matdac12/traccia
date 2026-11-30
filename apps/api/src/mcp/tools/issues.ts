@@ -2,13 +2,11 @@ import {
   type Actor,
   type IssueInclude,
   mcpPaginationShape,
-  PURGE_NOTE,
   ServiceError,
 } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { canPurge } from "../../auth/permissions.js";
 import type { Db } from "../../db/connection.js";
 import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
@@ -21,25 +19,21 @@ import {
 import { attachLabels, detachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
-  loadRelations,
   patchBlockersTx,
   patchRelatedTx,
   type RelationPatch,
 } from "../../service/relations.js";
+import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
-import {
-  CREATE_OR_UPDATE,
-  DESTRUCTIVE,
-  PURGE_DENIED_MESSAGE,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
   attachmentsByComment,
   compactIssue,
   compactIssues,
   compactObject,
+  issueAck,
   loadRefs,
   presentAttachment,
   presentComment,
@@ -65,6 +59,32 @@ export const INCLUDES = [
   "children",
   "relations",
 ] as const;
+
+/** The refusal for `descriptionEdits` on a create (save_issue or a batch item). */
+export const DESCRIPTION_EDITS_ON_CREATE =
+  "descriptionEdits only applies when updating (save_issue with 'id'); pass 'description' to create.";
+
+/** Most issues one `get_issue` call reads with `ids`. */
+export const MAX_BATCH_GET = 20;
+
+/** Comments `get_issue` returns when the caller does not ask for more. */
+export const DEFAULT_COMMENTS = 3;
+export const MAX_COMMENTS = 50;
+
+/** `get_issue`'s comment paging arguments. */
+const commentsPageShape = {
+  commentsLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_COMMENTS)
+    .optional()
+    .describe("Default 3."),
+  commentsCursor: z
+    .string()
+    .optional()
+    .describe("Previous commentsNextCursor: the page before it."),
+};
 
 /** Milestone by name or id inside one project; the error lists what exists. */
 export function resolveMilestoneRef(
@@ -224,18 +244,41 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     "get_issue",
     {
       annotations: READ_ONLY,
-      description:
-        "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log.",
+      description: `Get one issue (id) with its full markdown description, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }. \`include\` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.`,
       inputSchema: {
-        id: z.string().describe("Issue identifier (ABC-123)."),
+        id: z.string().optional().describe("Issue identifier (ABC-123)."),
+        ids: z
+          .array(z.string())
+          .min(1)
+          .max(MAX_BATCH_GET)
+          .optional()
+          .describe("Several identifiers or ids; unknown ones go to notFound."),
         include: z.array(z.enum(INCLUDES)).optional(),
+        ...commentsPageShape,
       },
     },
-    ({ id, include = ["comments", "attachments", "children", "relations"] }) =>
+    ({ id, ids, include, commentsLimit, commentsCursor }) =>
       runLogged(ctx, "get_issue", () => {
-        const issue = services.issues.get(id, include);
+        if ((id === undefined) === (ids === undefined)) {
+          return toolError(
+            "Pass exactly one of 'id' or 'ids': id reads one issue, ids up to 20.",
+          );
+        }
+        const page = { limit: commentsLimit, cursor: commentsCursor };
+        if (ids) {
+          return toolResult(
+            readIssues(ids, include ?? ["relations", "children"], page),
+          );
+        }
+        const sections = include ?? [
+          "comments",
+          "attachments",
+          "children",
+          "relations",
+        ];
+        const issue = services.issues.get(id as string, sections);
         const refs = loadRefs(db, [issue, ...issue.children]);
-        return toolResult(presentIssueDetail(db, issue, include, refs));
+        return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
   );
 
@@ -326,6 +369,58 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       }),
   );
 
+  /**
+   * The `ids` form of `get_issue`: found issues in first-seen order, each
+   * once, and the refs that name no live issue in `notFound`.
+   */
+  function readIssues(
+    ids: string[],
+    include: IssueInclude[],
+    page: CommentsPage,
+  ) {
+    /** The issue, or undefined if `ref` names no live issue. */
+    const find = (ref: string): IssueDetail | undefined => {
+      try {
+        return services.issues.get(ref, include);
+      } catch (err) {
+        if (err instanceof ServiceError && err.code === "not_found") {
+          return undefined;
+        }
+        throw err;
+      }
+    };
+    const seenKeys = new Set<string>();
+    const seenIds = new Set<string>();
+    const found: IssueDetail[] = [];
+    const notFound: string[] = [];
+    for (const ref of ids) {
+      // Case-insensitive: identifiers are, and stored ULIDs are upper
+      // case, so a lower-case ULID is retried upper-cased.
+      const key = ref.toUpperCase();
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const issue = find(ref) ?? (key === ref ? undefined : find(key));
+      if (!issue) {
+        notFound.push(ref);
+        continue;
+      }
+      // An identifier and the ULID of the same issue count once.
+      if (seenIds.has(issue.id)) continue;
+      seenIds.add(issue.id);
+      found.push(issue);
+    }
+    const refs = loadRefs(
+      db,
+      found.flatMap((issue) => [issue, ...issue.children]),
+    );
+    return {
+      items: found.map((issue) =>
+        presentIssueDetail(db, issue, include, refs, page),
+      ),
+      ...compactObject({ notFound }),
+    };
+  }
+
   type Fields = {
     title?: string;
     project?: string;
@@ -352,11 +447,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       descriptionEdits,
       ...rest
     } = fields;
-    if (descriptionEdits) {
-      return toolError(
-        "descriptionEdits only applies when updating (with 'id'); pass 'description' to create.",
-      );
-    }
+    if (descriptionEdits) return toolError(DESCRIPTION_EDITS_ON_CREATE);
     if (!title || !projectRef) {
       return toolError(
         "Creating an issue requires 'title' and 'project' (key, name, or id). To update an existing issue pass its 'id'.",
@@ -386,11 +477,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...rest, title, project: projectRef, milestoneId },
       saved.hook,
     );
-    return presentSaved(
-      created.identifier,
-      hasRelations(edits),
-      saved.commentId(),
-    );
+    return presentSaved(created.identifier, saved.commentId());
   }
 
   function updateIssue(
@@ -419,17 +506,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...fields, labels, milestoneId },
       saved.hook,
     );
-    return presentSaved(
-      issue.identifier,
-      hasRelations(edits),
-      saved.commentId(),
-    );
-  }
-
-  function hasRelations(edits: SetEdits): boolean {
-    return SET_DIMENSIONS.slice(1)
-      .flat()
-      .some((key) => edits[key] !== undefined);
+    return presentSaved(issue.identifier, saved.commentId());
   }
 
   /**
@@ -483,52 +560,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     return { hook, commentId: () => commentId };
   }
 
-  function presentSaved(
-    identifier: string,
-    withRelations: boolean,
-    commentId?: string,
-  ) {
-    const fresh = resolveIssue(db, identifier);
-    const relations = withRelations
-      ? (() => {
-          const r = loadRelations(db, fresh.id);
-          return {
-            blockedBy: r.blockedBy.map(relationItem),
-            blocks: r.blocks.map(relationItem),
-            related: r.related.map(relationItem),
-          };
-        })()
-      : undefined;
-    return toolResult(
-      compactObject({
-        ...compactIssue(fresh, loadRefs(db, [fresh])),
-        relations,
-        commentId,
-      }),
-    );
+  /** The compact ack: the agent already has what it sent; get_issue reads the rest. */
+  function presentSaved(identifier: string, commentId?: string) {
+    return toolResult(issueAck(resolveIssue(db, identifier), commentId));
   }
-
-  server.registerTool(
-    "delete_issue",
-    {
-      annotations: DESTRUCTIVE,
-      description: `Soft-delete an issue with its sub-issues, comments and attachments (restorable via restore). ${PURGE_NOTE}`,
-      inputSchema: {
-        id: z.string().describe("Issue identifier."),
-        purge: z.boolean().optional(),
-      },
-    },
-    ({ id, purge }) =>
-      runLogged(ctx, "delete_issue", async () => {
-        if (purge && !canPurge(actor, ctx.container.config)) {
-          return toolError(PURGE_DENIED_MESSAGE);
-        }
-        const result = await services.trash.delete(actor, "issue", id, {
-          purge: purge ?? false,
-        });
-        return toolResult({ ...result });
-      }),
-  );
 }
 
 export function relationItem(r: {
@@ -539,24 +574,66 @@ export function relationItem(r: {
   return { identifier: r.identifier, title: r.title, status: r.status };
 }
 
+/** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
+export type CommentsPage = { limit?: number; cursor?: string };
+
+/**
+ * One page of an issue's comments, counted back from the newest (by
+ * `createdAt`, then id) and returned oldest first. Replies carry `parentId`.
+ * The cursor holds the oldest comment returned, so the next page is
+ * everything strictly older: new comments or another limit never repeat or
+ * skip one.
+ */
+function pageComments<T extends { id: string; createdAt: string }>(
+  all: T[],
+  page: CommentsPage,
+): { comments: T[]; nextCursor?: string } {
+  const limit = page.limit ?? DEFAULT_COMMENTS;
+  const key = (c: { createdAt: string; id: string }) =>
+    `${c.createdAt} ${c.id}`;
+  const oldestFirst = [...all].sort((a, b) => key(a).localeCompare(key(b)));
+  let older = oldestFirst;
+  if (page.cursor) {
+    const c = decodeCursor(page.cursor) as { t?: unknown; i?: unknown };
+    if (typeof c.t !== "string" || typeof c.i !== "string") {
+      throw new ServiceError("validation_error", "Invalid cursor");
+    }
+    const before = key({ createdAt: c.t, id: c.i });
+    older = oldestFirst.filter((x) => key(x).localeCompare(before) < 0);
+  }
+  const comments = older.slice(Math.max(older.length - limit, 0));
+  const first = comments[0];
+  return {
+    comments,
+    ...(first && older.length > comments.length
+      ? { nextCursor: encodeCursor({ t: first.createdAt, i: first.id }) }
+      : {}),
+  };
+}
+
 /**
  * The `get_issue` item: the compact issue with the full description, plus
  * the requested `include` sections. `refs` must cover the issue and its
- * children (`get_issues` loads them once for the whole batch).
+ * children (the `ids` form loads them once for the whole batch). Comments are
+ * one page (`commentsPage`, default the 3 newest) plus the total and a
+ * cursor to older ones; REST and the dashboard still get every comment.
  */
 export function presentIssueDetail(
   db: Db,
   issue: IssueDetail,
   include: readonly IssueInclude[],
   refs: ReturnType<typeof loadRefs>,
+  commentsPage: CommentsPage = {},
 ) {
-  const withAttachments = include.includes("comments")
+  const withComments = include.includes("comments");
+  const withAttachments = withComments
     ? attachmentsByComment(db, issue.id)
     : new Map();
   const flat = issue.comments.flatMap(({ replies, ...top }) => [
     top,
     ...replies,
   ]);
+  const page = withComments ? pageComments(flat, commentsPage) : undefined;
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
@@ -567,9 +644,11 @@ export function presentIssueDetail(
     startedAt: issue.startedAt,
     completedAt: issue.completedAt,
     canceledAt: issue.canceledAt,
-    comments: include.includes("comments")
-      ? flat.map((c) => presentComment(c, withAttachments.get(c.id) ?? []))
-      : undefined,
+    commentCount: withComments ? flat.length : undefined,
+    comments: page?.comments.map((c) =>
+      presentComment(c, withAttachments.get(c.id) ?? []),
+    ),
+    commentsNextCursor: page?.nextCursor,
     attachments: include.includes("attachments")
       ? issue.attachments.map(presentAttachment)
       : undefined,

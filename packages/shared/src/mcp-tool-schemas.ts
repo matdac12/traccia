@@ -13,10 +13,6 @@ export const projectRefSchema = projectRefBase.describe(
   "Project key, name or id.",
 );
 
-/** Shared tail of every delete tool description. */
-export const PURGE_NOTE =
-  "purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).";
-
 export const mcpPaginationShape = {
   limit: z.number().int().min(1).max(250).optional(),
   cursor: z.string().optional().describe("Previous nextCursor."),
@@ -51,13 +47,6 @@ export const saveProjectToolShape = {
   status: z.enum(PROJECT_STATUSES).optional().describe("Default: active."),
 };
 
-const purgeSchema = z.boolean().optional();
-
-export const deleteProjectToolShape = {
-  project: projectRefSchema,
-  purge: purgeSchema,
-};
-
 export const listMilestonesToolShape = {
   project: projectRefSchema.optional().describe("Omit for all projects."),
   includeDeleted: z.boolean().optional(),
@@ -73,11 +62,6 @@ export const saveMilestoneToolShape = {
     .nullable()
     .optional()
     .describe("YYYY-MM-DD; null clears."),
-};
-
-export const deleteMilestoneToolShape = {
-  id: z.string().describe("Milestone id."),
-  purge: purgeSchema,
 };
 
 export const listIssueLabelsToolShape = {

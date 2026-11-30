@@ -106,8 +106,10 @@ describe("MCP end-to-end scenario", () => {
       milestone: "M1",
       priority: "high",
     });
-    expect(issue.labels).toEqual(["bug"]);
-    expect(issue.relations.blockedBy.map((r: any) => r.identifier)).toEqual([
+    // save_issue answers with a compact ack; get_issue shows what it stored.
+    const stored = await ok(agent, "get_issue", { id: issue.identifier });
+    expect(stored.labels).toEqual(["bug"]);
+    expect(stored.relations.blockedBy.map((r: any) => r.identifier)).toEqual([
       blocker.identifier,
     ]);
 
@@ -121,7 +123,7 @@ describe("MCP end-to-end scenario", () => {
       parentId: comment.id,
       body: "Thanks, looking",
     });
-    expect(reply.parentId).toBe(comment.id);
+    expect(reply.id).toEqual(expect.any(String));
     const attachment = await ok(agent, "create_attachment", {
       issueId: issue.identifier,
       filename: "shot.png",
@@ -131,6 +133,10 @@ describe("MCP end-to-end scenario", () => {
 
     const full = await ok(agent, "get_issue", { id: issue.identifier });
     expect(full.comments).toHaveLength(2);
+    expect(full.comments[1]).toMatchObject({
+      id: reply.id,
+      parentId: comment.id,
+    });
     expect(full.attachments).toHaveLength(1);
     expect(full.parent).toBeDefined();
 
@@ -167,7 +173,7 @@ describe("MCP end-to-end scenario", () => {
     ]);
 
     // Delete, list with includeDeleted, restore.
-    await ok(agent, "delete_issue", { id: issue.identifier });
+    await ok(agent, "delete", { type: "issue", id: issue.identifier });
     expect(await ids({ query: "needle-in-description" })).toEqual([]);
     const withDeleted = await ids({ includeDeleted: true, project: "PLT" });
     expect(withDeleted).toContain(issue.identifier);
@@ -178,14 +184,19 @@ describe("MCP end-to-end scenario", () => {
     expect(restored.attachments).toHaveLength(1);
 
     // Agents cannot purge by default; `you` can, once soft-deleted.
-    await ok(agent, "delete_issue", { id: issue.identifier });
-    const denied = await agent("delete_issue", {
+    await ok(agent, "delete", { type: "issue", id: issue.identifier });
+    const denied = await agent("delete", {
+      type: "issue",
       id: issue.identifier,
       purge: true,
     });
     expect(denied.isError).toBe(true);
     expect(denied.text).toMatch(/Agents cannot purge by default/);
-    await ok(you, "delete_issue", { id: issue.identifier, purge: true });
+    await ok(you, "delete", {
+      type: "issue",
+      id: issue.identifier,
+      purge: true,
+    });
     expect((await agent("get_issue", { id: issue.identifier })).isError).toBe(
       true,
     );

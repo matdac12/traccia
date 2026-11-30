@@ -1,6 +1,4 @@
 import {
-  deleteProjectToolShape,
-  PURGE_NOTE,
   getProjectToolShape,
   listProjectsToolShape,
   ServiceError,
@@ -11,9 +9,7 @@ import type { Project } from "../../service/projects.js";
 import type { McpContext } from "../server.js";
 import {
   CREATE_OR_UPDATE,
-  DESTRUCTIVE,
   defineTool,
-  explainPurgeDenied,
   paginate,
   READ_ONLY,
   resolveProjectRef,
@@ -39,8 +35,7 @@ const projectView = (
   });
 
 export function registerProjectTools(server: McpServer, ctx: McpContext) {
-  const { projects, milestones, memories, documents, trash, stats } =
-    mcpServices(ctx);
+  const { projects, milestones, memories, documents, stats } = mcpServices(ctx);
 
   defineTool(
     server,
@@ -182,34 +177,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
         const { key: _key, ...patch } = fields;
         saved = projects.update(current.id, patch);
       }
-      return {
-        ...projectView(saved, undefined),
-        description: saved.description,
-      };
-    },
-  );
-
-  defineTool(
-    server,
-    ctx,
-    "delete_project",
-    `Soft-delete a project (hides its milestones and issues; restorable via restore). ${PURGE_NOTE}`,
-    DESTRUCTIVE,
-    deleteProjectToolShape,
-    async (args) => {
-      const p = resolveProjectRef(projects, args.project, {
-        includeDeleted: args.purge,
-      });
-      try {
-        return {
-          ...(await trash.delete(ctx.actor, "project", p.id, {
-            purge: args.purge,
-          })),
-        };
-      } catch (err) {
-        if (args.purge) explainPurgeDenied(err);
-        throw err;
-      }
+      return { id: saved.id, key: saved.key, updatedAt: saved.updatedAt };
     },
   );
 }

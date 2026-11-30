@@ -105,15 +105,11 @@ const errText = (r: { content: Array<{ text?: string }> }) =>
   r.content.map((c) => c.text).join(" ");
 
 describe("MCP attachment tools", () => {
-  it("lists the three tools", async () => {
+  it("lists the two tools (deletes go through delete)", async () => {
     const s = await start();
     const { tools } = await (await s.connect("agent")).listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining([
-        "create_attachment",
-        "get_attachment",
-        "delete_attachment",
-      ]),
+      expect.arrayContaining(["create_attachment", "get_attachment", "delete"]),
     );
   });
 
@@ -454,7 +450,19 @@ describe("MCP attachment tools", () => {
     });
   });
 
-  describe("delete_attachment", () => {
+  describe("delete type attachment", () => {
+    const del = (
+      s: Awaited<ReturnType<typeof start>>,
+      c: Client,
+      id: string,
+      purge?: boolean,
+    ) =>
+      s.call(c, "delete", {
+        type: "attachment",
+        id,
+        ...(purge === undefined ? {} : { purge }),
+      });
+
     async function uploaded(s: Awaited<ReturnType<typeof start>>, c: Client) {
       const r = await s.call(c, "create_attachment", {
         issueId: s.issue.identifier,
@@ -468,8 +476,13 @@ describe("MCP attachment tools", () => {
       const s = await start();
       const c = await s.connect("agent");
       const id = await uploaded(s, c);
-      const r = await s.call(c, "delete_attachment", { id });
-      expect(r.structuredContent).toEqual({ id, deleted: true, purged: false });
+      const r = await del(s, c, id);
+      expect(r.isError).toBeFalsy();
+      expect(r.structuredContent).toMatchObject({
+        type: "attachment",
+        id,
+        title: "a.png",
+      });
       const got = await s.call(c, "get_attachment", { id });
       expect(got.isError).toBe(true);
       expect(errText(got)).toMatch(/not found/);
@@ -479,8 +492,8 @@ describe("MCP attachment tools", () => {
       const s = await start();
       const c = await s.connect("agent");
       const id = await uploaded(s, c);
-      await s.call(c, "delete_attachment", { id });
-      const r = await s.call(c, "delete_attachment", { id, purge: true });
+      await del(s, c, id);
+      const r = await del(s, c, id, true);
       expect(r.isError).toBe(true);
       expect(errText(r)).toMatch(/Agents cannot purge by default/);
     });
@@ -489,12 +502,14 @@ describe("MCP attachment tools", () => {
       const s = await start();
       const c = await s.connect("you");
       const id = await uploaded(s, c);
-      const live = await s.call(c, "delete_attachment", { id, purge: true });
+      const live = await del(s, c, id, true);
       expect(live.isError).toBe(true);
       expect(errText(live)).toMatch(/must be deleted before/);
-      await s.call(c, "delete_attachment", { id });
-      const r = await s.call(c, "delete_attachment", { id, purge: true });
-      expect(r.structuredContent).toEqual({ id, deleted: true, purged: true });
+      await del(s, c, id);
+      const r = await del(s, c, id, true);
+      expect(r.isError).toBeFalsy();
+      expect(r.structuredContent).toMatchObject({ type: "attachment", id });
+      expect(r.structuredContent).not.toHaveProperty("batch");
       const files = await readdir(path.join(dataDir, "attachments"), {
         recursive: true,
         withFileTypes: true,
@@ -506,9 +521,10 @@ describe("MCP attachment tools", () => {
       const s = await start({ ALLOW_AGENT_PURGE: "true" });
       const c = await s.connect("agent");
       const id = await uploaded(s, c);
-      await s.call(c, "delete_attachment", { id });
-      const r = await s.call(c, "delete_attachment", { id, purge: true });
-      expect(r.structuredContent?.purged).toBe(true);
+      await del(s, c, id);
+      const r = await del(s, c, id, true);
+      expect(r.isError).toBeFalsy();
+      expect(r.structuredContent).toMatchObject({ type: "attachment", id });
     });
   });
 });

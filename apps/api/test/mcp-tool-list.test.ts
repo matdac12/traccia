@@ -6,46 +6,37 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createToken } from "../src/service/tokens.js";
 import { createTestApp } from "./helpers/test-app.js";
 
-/** Spec Appendix A.8: the 29 tools, plus the two batch tools (agent-first MCP §5). */
+/**
+ * Spec Appendix A.8 plus `batch_create_issues` (agent-first MCP §5), after
+ * the lean pass (TRC-209): one `delete` replaces the seven `delete_*` tools,
+ * `get_issue` pages comments (no `list_comments`) and reads many with `ids`
+ * (no `get_issues`), and `whoami` is gone.
+ */
 const SPEC_TOOLS = [
   "batch_create_issues",
-  "get_issues",
   "list_projects",
   "get_project",
   "save_project",
-  "delete_project",
   "list_milestones",
   "save_milestone",
-  "delete_milestone",
   "list_issues",
   "get_issue",
   "save_issue",
-  "delete_issue",
-  "list_comments",
   "save_comment",
-  "delete_comment",
   "list_issue_labels",
   "save_issue_label",
   "create_attachment",
   "get_attachment",
-  "delete_attachment",
   "list_memories",
   "get_memory",
   "save_memory",
-  "delete_memory",
   "list_documents",
   "get_document",
   "create_document",
   "update_document",
-  "delete_document",
+  "delete",
   "restore",
 ];
-
-/**
- * Plumbing tool kept on purpose, outside the A.8 count (TRC-23): the
- * cheapest way to confirm a token works and which actor it writes as.
- */
-const WHOAMI = "whoami";
 
 /**
  * Size of the `tools/list` HTTP response in bytes, paid in every agent's
@@ -58,17 +49,24 @@ const WHOAMI = "whoami";
  * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890;
  * TRC-202 added batch_create_issues and get_issues, 21890 -> 24371;
  * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658;
- * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058).
+ * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058;
+ * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184;
+ * `whoami` removed, 22184 -> 21927; `list_comments` folded into get_issue
+ * comment paging, 21927 -> 21530; `get_issues` merged into get_issue `ids`,
+ * 21530 -> 21065).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
  * the exact tool sets are pinned in mcp-profiles.test.ts. TRC-207: worker
- * 18438 -> 18838.
+ * 18438 -> 18838. TRC-209 (`whoami` removed): worker 18838 -> 18581,
+ * readonly 10017 -> 9760; `list_comments` removed: worker 18581 -> 18184,
+ * readonly 9760 -> 9363; `get_issues` merged: worker 18184 -> 17719,
+ * readonly 9363 -> 8898.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 25058,
-  worker: 18838,
-  readonly: 10017,
+  full: 21065,
+  worker: 17719,
+  readonly: 8898,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
@@ -99,9 +97,9 @@ async function listTools() {
 }
 
 describe("MCP tool list", () => {
-  it("registers exactly the A.8 tools plus whoami", async () => {
+  it("registers exactly the lean A.8 tools (no whoami)", async () => {
     const names = (await listTools()).map((t) => t.name);
-    expect(names).toEqual([...SPEC_TOOLS, WHOAMI].sort());
+    expect(names).toEqual([...SPEC_TOOLS].sort());
     // Deliberately absent: Linear's teams/users/cycles tools and any label delete.
     expect(names.filter((n) => /team|user|cycle/.test(n))).toEqual([]);
     expect(names).not.toContain("delete_issue_label");
@@ -114,8 +112,8 @@ describe("MCP tool list", () => {
     );
   });
 
-  it("registers 32 tools in total", async () => {
-    expect(await listTools()).toHaveLength(32);
+  it("registers 23 tools in total", async () => {
+    expect(await listTools()).toHaveLength(23);
   });
 
   it.each(Object.entries(SIZE_BASELINE_BYTES))(

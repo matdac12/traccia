@@ -28,7 +28,9 @@ describe("memory tools", () => {
       body: "Run `make ship` " + "x".repeat(400),
       tags: ["ops", "ops", "ci"],
     });
-    expect(created.data).toMatchObject({
+    expect(
+      (await call(agent, "get_memory", { id: created.data.id })).data,
+    ).toMatchObject({
       title: "Deploy",
       tags: ["ops", "ci"],
       createdBy: "agent",
@@ -63,8 +65,11 @@ describe("memory tools", () => {
       title: "Deploy v2",
       expectedUpdatedAt: created.data.updatedAt,
     });
-    expect(upd.data.title).toBe("Deploy v2");
-    expect(upd.data.tags).toEqual(["ops", "ci"]);
+    expect(upd.data.id).toBe(created.data.id);
+    const after = await call(agent, "get_memory", { id: created.data.id });
+    expect(after.data.title).toBe("Deploy v2");
+    expect(after.data.tags).toEqual(["ops", "ci"]);
+    expect(after.data.updatedAt).toBe(upd.data.updatedAt);
   });
 
   it("reports validation, conflict and unknown project as actionable errors", async () => {
@@ -95,7 +100,7 @@ describe("memory tools", () => {
       project: "Alpha",
       title: "T",
     });
-    const del = await call(agent, "delete_memory", { id: m.data.id });
+    const del = await call(agent, "delete", { type: "memory", id: m.data.id });
     expect(del.isError).toBe(false);
     expect((await call(agent, "get_memory", { id: m.data.id })).isError).toBe(
       true,
@@ -121,8 +126,9 @@ describe("memory tools", () => {
       false,
     );
 
-    await call(agent, "delete_memory", { id: m.data.id });
-    const purged = await call(agent, "delete_memory", {
+    await call(agent, "delete", { type: "memory", id: m.data.id });
+    const purged = await call(agent, "delete", {
+      type: "memory",
       id: m.data.id,
       purge: true,
     });
@@ -139,9 +145,10 @@ describe("memory tools", () => {
       project: "Alpha",
       title: "Deploy old",
     });
-    expect(old.data.project).toBe(key);
-    expect(old.data.projectId).toBeTruthy();
-    expect(old.data).not.toHaveProperty("supersededBy");
+    const oldRead = await call(agent, "get_memory", { id: old.data.id });
+    expect(oldRead.data.project).toBe(key);
+    expect(oldRead.data.projectId).toBeTruthy();
+    expect(oldRead.data).not.toHaveProperty("supersededBy");
     const fresh = await call(agent, "save_memory", {
       project: "Alpha",
       title: "Deploy fresh",
@@ -150,7 +157,7 @@ describe("memory tools", () => {
       id: old.data.id,
       supersededBy: fresh.data.id,
     });
-    expect(sup.data.supersededBy).toBe(fresh.data.id);
+    expect(sup.isError).toBe(false);
     expect(
       (await call(agent, "get_memory", { id: old.data.id })).data,
     ).toMatchObject({ project: key, supersededBy: fresh.data.id });
@@ -212,15 +219,15 @@ describe("document tools", () => {
       content: "# Hello\n\nworld",
     });
     expect(created.isError).toBe(false);
-    expect(created.data).toMatchObject({
+    expect(created.data.markdown).toContain("[notes.md](");
+
+    const got = await call(agent, "get_document", { id: created.data.id });
+    expect(got.data).toMatchObject({
       filename: "notes.md",
       mimeType: "text/markdown",
       description: "Runbook",
       createdBy: "agent",
     });
-    expect(created.data.markdown).toContain("[notes.md](");
-
-    const got = await call(agent, "get_document", { id: created.data.id });
     expect(got.data.content).toBe("# Hello\n\nworld");
     expect(got.data.url).toContain(`/files/doc/${created.data.id}`);
 
@@ -251,7 +258,6 @@ describe("document tools", () => {
       d.data.id,
     ]);
     expect(list.data.items[0]).toMatchObject({ project: "BET" });
-    expect(d.data.project).toBe("BET");
     const got = await call(agent, "get_document", { id: d.data.id });
     expect(got.data.project).toBe("BET");
   });
@@ -387,7 +393,10 @@ describe("document tools", () => {
       expectedUpdatedAt: d.data.updatedAt,
     });
     expect(upd.isError).toBe(false);
-    expect(upd.data).toMatchObject({ id: d.data.id, url: d.data.url });
+    expect(upd.data).toEqual({
+      id: d.data.id,
+      updatedAt: expect.any(String),
+    });
     const got = await call(agent, "get_document", { id: d.data.id });
     expect(got.data.content).toBe("# v2");
     expect(got.data.url).toBe(d.data.url);
@@ -420,8 +429,8 @@ describe("document tools", () => {
       filename: "spec.pdf",
       contentBase64: PDF.toString("base64"),
     });
-    expect(created.data.mimeType).toBe("application/pdf");
     const got = await call(agent, "get_document", { id: created.data.id });
+    expect(got.data.mimeType).toBe("application/pdf");
     expect(got.data.content).toBeUndefined();
     expect(got.data.url).toBeTruthy();
     expect(got.data.sizeBytes).toBe(PDF.length);
@@ -468,7 +477,15 @@ describe("document tools", () => {
       description: "new",
       expectedUpdatedAt: d.data.updatedAt,
     });
-    expect(upd.data).toMatchObject({ filename: "b.txt", description: "new" });
+    expect(upd.data.id).toBe(d.data.id);
+    expect(
+      (
+        await call(agent, "get_document", {
+          id: d.data.id,
+          includeContent: false,
+        })
+      ).data,
+    ).toMatchObject({ filename: "b.txt", description: "new" });
 
     const stale = await call(agent, "update_document", {
       id: d.data.id,
@@ -479,7 +496,7 @@ describe("document tools", () => {
     const empty = await call(agent, "update_document", { id: d.data.id });
     expect(empty.text).toMatch(/No fields/);
 
-    await call(agent, "delete_document", { id: d.data.id });
+    await call(agent, "delete", { type: "document", id: d.data.id });
     expect((await call(agent, "get_document", { id: d.data.id })).isError).toBe(
       true,
     );
@@ -487,10 +504,15 @@ describe("document tools", () => {
       (await call(agent, "restore", { type: "document", id: d.data.id }))
         .isError,
     ).toBe(false);
-    await call(agent, "delete_document", { id: d.data.id });
+    await call(agent, "delete", { type: "document", id: d.data.id });
     expect(
-      (await call(agent, "delete_document", { id: d.data.id, purge: true }))
-        .isError,
+      (
+        await call(agent, "delete", {
+          type: "document",
+          id: d.data.id,
+          purge: true,
+        })
+      ).isError,
     ).toBe(false);
   });
 });

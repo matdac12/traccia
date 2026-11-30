@@ -61,6 +61,21 @@ async function start(env: Record<string, string> = {}) {
   return { ...t, connect, services };
 }
 
+type Call = Awaited<ReturnType<Awaited<ReturnType<typeof start>>["connect"]>>;
+
+/**
+ * save_issue answers with a compact ack (identifier, status, updatedAt,
+ * commentId); read the saved issue back to check what the write stored.
+ */
+async function saveThenGet(call: Call, args: Record<string, unknown>) {
+  const ack = await call("save_issue", args);
+  if (ack.isError) return ack;
+  return call("get_issue", {
+    id: ack.data.identifier,
+    include: ["relations", "comments"],
+  });
+}
+
 describe("MCP issue tools", () => {
   it("lists the issue and comment tools", async () => {
     const { connect } = await start();
@@ -97,7 +112,7 @@ describe("MCP issue tools", () => {
     const call = await connect("agent");
     services.milestones.create("you", "ALP", { name: "M1" });
 
-    const created = await call("save_issue", {
+    const created = await saveThenGet(call, {
       title: "First",
       project: "Alpha",
       description: "Body **md**",
@@ -129,7 +144,7 @@ describe("MCP issue tools", () => {
     });
     expect(got.data.descriptionSnippet).toBeUndefined();
 
-    const updated = await call("save_issue", {
+    const updated = await saveThenGet(call, {
       id: "ALP-1",
       status: "Done",
       assignee: null,
@@ -149,12 +164,12 @@ describe("MCP issue tools", () => {
       await call("save_issue", { title: t, project: "ALP" });
     }
     await call("save_issue", { id: "ALP-1", labels: ["bug", "feature"] });
-    const l = await call("save_issue", { id: "ALP-1", labels: ["feature"] });
+    const l = await saveThenGet(call, { id: "ALP-1", labels: ["feature"] });
     expect(l.data.labels).toEqual(["feature"]);
-    const cleared = await call("save_issue", { id: "ALP-1", labels: [] });
+    const cleared = await saveThenGet(call, { id: "ALP-1", labels: [] });
     expect(cleared.data.labels).toBeUndefined();
 
-    const r1 = await call("save_issue", {
+    const r1 = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: ["ALP-2", "ALP-3"],
       blocks: ["ALP-4"],
@@ -166,7 +181,7 @@ describe("MCP issue tools", () => {
     ).toEqual(["ALP-2", "ALP-3"]);
     expect(r1.data.relations.blocks).toHaveLength(1);
 
-    const r2 = await call("save_issue", { id: "ALP-1", blockedBy: ["ALP-3"] });
+    const r2 = await saveThenGet(call, { id: "ALP-1", blockedBy: ["ALP-3"] });
     expect(
       r2.data.relations.blockedBy.map(
         (r: { identifier: string }) => r.identifier,
@@ -179,7 +194,7 @@ describe("MCP issue tools", () => {
     expect(got.data.relations.blockedBy).toHaveLength(1);
     expect(got.data.relations.blocks[0].identifier).toBe("ALP-4");
 
-    const r3 = await call("save_issue", {
+    const r3 = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: [],
       blocks: [],
@@ -197,7 +212,7 @@ describe("MCP issue tools", () => {
     for (const t of ["a", "b", "c"]) {
       await call("save_issue", { title: t, project: "ALP" });
     }
-    const r = await call("save_issue", {
+    const r = await saveThenGet(call, {
       id: "ALP-1",
       related: ["ALP-2", "ALP-3"],
     });
@@ -210,14 +225,14 @@ describe("MCP issue tools", () => {
     expect(got.data.relations.related[0].identifier).toBe("ALP-1");
 
     // The same link given the other way round is a no-op.
-    const again = await call("save_issue", { id: "ALP-2", related: ["ALP-1"] });
+    const again = await saveThenGet(call, { id: "ALP-2", related: ["ALP-1"] });
     expect(
       again.data.relations.related.map(
         (x: { identifier: string }) => x.identifier,
       ),
     ).toEqual(["ALP-1"]);
 
-    const cleared = await call("save_issue", { id: "ALP-1", related: [] });
+    const cleared = await saveThenGet(call, { id: "ALP-1", related: [] });
     expect(cleared.data.relations.related).toEqual([]);
 
     const self = await call("save_issue", { id: "ALP-1", related: ["ALP-1"] });
@@ -240,7 +255,7 @@ describe("MCP issue tools", () => {
     expect(stale.text).toContain("modified since");
     expect(stale.text).toContain("get_issue");
     const current = (await call("get_issue", { id: "ALP-1" })).data.updatedAt;
-    const ok = await call("save_issue", {
+    const ok = await saveThenGet(call, {
       id: "ALP-1",
       title: "mine",
       expectedUpdatedAt: current,
@@ -474,7 +489,7 @@ describe("MCP issue tools", () => {
     const { connect } = await start();
     const call = await connect("agent");
     await call("save_issue", { title: "mover", project: "ALP" });
-    const moved = await call("save_issue", { id: "ALP-1", project: "Beta" });
+    const moved = await saveThenGet(call, { id: "ALP-1", project: "Beta" });
     expect(moved.data).toMatchObject({ identifier: "ALP-1", project: "BET" });
   });
 
@@ -484,11 +499,15 @@ describe("MCP issue tools", () => {
     const you = await connect("you");
     await agent("save_issue", { title: "doomed", project: "ALP" });
 
-    const early = await you("delete_issue", { id: "ALP-1", purge: true });
+    const early = await you("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(early.isError).toBe(true);
     expect(early.text).toContain("must be deleted before");
 
-    const del = await agent("delete_issue", { id: "ALP-1" });
+    const del = await agent("delete", { type: "issue", id: "ALP-1" });
     expect(del.isError).toBe(false);
     expect(del.data).toMatchObject({
       type: "issue",
@@ -499,19 +518,68 @@ describe("MCP issue tools", () => {
     const withDeleted = await agent("list_issues", { includeDeleted: true });
     expect(withDeleted.data.items[0].deleted).toBe(true);
 
-    const denied = await agent("delete_issue", { id: "ALP-1", purge: true });
+    const denied = await agent("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(denied.isError).toBe(true);
     expect(denied.text).toContain("Agents cannot purge by default");
 
     const restored = await agent("restore", { type: "issue", id: "ALP-1" });
     expect(restored.data).toMatchObject({ identifier: "ALP-1" });
-    await agent("delete_issue", { id: "ALP-1" });
+    await agent("delete", { type: "issue", id: "ALP-1" });
 
-    const purged = await you("delete_issue", { id: "ALP-1", purge: true });
+    const purged = await you("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(purged.isError).toBe(false);
     expect(
       (await you("list_issues", { includeDeleted: true })).data.items,
     ).toHaveLength(0);
+  });
+});
+
+describe("MCP delete tool", () => {
+  it("refuses a type it cannot delete, naming the valid types", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "kept", project: "ALP" });
+    const res = await agent("delete", { type: "todo", id: "ALP-1" });
+    expect(res.isError).toBe(true);
+    for (const type of [
+      "issue",
+      "comment",
+      "attachment",
+      "memory",
+      "document",
+      "milestone",
+      "project",
+    ]) {
+      expect(res.text).toContain(type);
+    }
+    expect((await agent("get_issue", { id: "ALP-1" })).isError).toBe(false);
+  });
+
+  it("takes a project key, name or id as the project id", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    const del = await agent("delete", { type: "project", id: "BET" });
+    expect(del.isError).toBe(false);
+    expect(del.data).toMatchObject({ type: "project", title: "Beta" });
+    const unknown = await agent("delete", { type: "project", id: "Nope" });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain("Known projects: Alpha (ALP)");
+  });
+
+  it("is the only delete tool", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    const old = await agent("delete_issue", { id: "ALP-1" });
+    expect(old.isError).toBe(true);
+    expect(old.text).toContain("Tool delete_issue not found");
   });
 });
 
@@ -523,32 +591,29 @@ describe("MCP comment tools", () => {
     await agent("save_issue", { title: "t", project: "ALP" });
 
     const top = await agent("save_comment", { issueId: "ALP-1", body: "top" });
-    expect(top.data).toMatchObject({ body: "top", actor: "agent" });
     const reply = await you("save_comment", {
       issueId: "ALP-1",
       body: "re",
       parentId: top.data.id,
     });
-    expect(reply.data.parentId).toBe(top.data.id);
     await agent("save_comment", { issueId: "ALP-1", body: "second" });
 
-    const list = await agent("list_comments", { issueId: "ALP-1" });
-    expect(list.data.items.map((c: { body: string }) => c.body)).toEqual([
+    const read = await agent("get_issue", { id: "ALP-1" });
+    expect(read.data.comments.map((c: { body: string }) => c.body)).toEqual([
       "top",
       "re",
       "second",
     ]);
-    expect(list.data).not.toHaveProperty("nextCursor");
-    const p1 = await agent("list_comments", { issueId: "ALP-1", limit: 2 });
-    expect(p1.data.items).toHaveLength(2);
-    const p2 = await agent("list_comments", {
-      issueId: "ALP-1",
-      limit: 2,
-      cursor: p1.data.nextCursor,
+    expect(read.data.comments[0]).toMatchObject({
+      id: top.data.id,
+      actor: "agent",
     });
-    expect(p2.data.items.map((c: { body: string }) => c.body)).toEqual([
-      "second",
-    ]);
+    expect(read.data.comments[1]).toMatchObject({
+      id: reply.data.id,
+      parentId: top.data.id,
+    });
+    expect(read.data.commentCount).toBe(3);
+    expect(read.data).not.toHaveProperty("commentsNextCursor");
 
     const nested = await agent("save_comment", {
       issueId: "ALP-1",
@@ -562,7 +627,10 @@ describe("MCP comment tools", () => {
       id: top.data.id,
       body: "edited",
     });
-    expect(edit.data.body).toBe("edited");
+    expect(edit.data.id).toBe(top.data.id);
+    expect(
+      (await agent("get_issue", { id: "ALP-1" })).data.comments[0].body,
+    ).toBe("edited");
     const foreign = await you("save_comment", {
       id: top.data.id,
       body: "hijack",
@@ -576,93 +644,172 @@ describe("MCP comment tools", () => {
       "requires 'issueId'",
     );
 
-    const del = await agent("delete_comment", { id: top.data.id });
+    const del = await agent("delete", { type: "comment", id: top.data.id });
     expect(del.isError).toBe(false);
-    const after = await agent("list_comments", { issueId: "ALP-1" });
-    expect(after.data.items.map((c: { body: string }) => c.body)).toEqual([
+    const after = await agent("get_issue", { id: "ALP-1" });
+    expect(after.data.comments.map((c: { body: string }) => c.body)).toEqual([
       "second",
     ]);
-    const all = await agent("list_comments", {
-      issueId: "ALP-1",
-      includeDeleted: true,
-    });
-    expect(
-      all.data.items.find((c: { id: string }) => c.id === top.data.id).deleted,
-    ).toBe(true);
+    expect(after.data.commentCount).toBe(1);
 
-    const denied = await agent("delete_comment", {
+    const denied = await agent("delete", {
+      type: "comment",
       id: top.data.id,
       purge: true,
     });
     expect(denied.text).toContain("Agents cannot purge by default");
-    const purged = await you("delete_comment", {
+    const purged = await you("delete", {
+      type: "comment",
       id: top.data.id,
       purge: true,
     });
     expect(purged.isError).toBe(false);
   });
 
-  it("lists newest threads first with order desc, replies still oldest first", async () => {
+  it("is read through get_issue: list_comments is gone", async () => {
     const { connect } = await start();
     const agent = await connect("agent");
+    const res = await agent("list_comments", { issueId: "ALP-1" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Tool list_comments not found");
+  });
+});
+
+describe("get_issue comments", () => {
+  /** An issue with comments 1..7; "1a" replies to "1" and is the newest but one. */
+  async function sevenComments() {
+    const { connect, services } = await start();
+    const agent = await connect("agent");
     await agent("save_issue", { title: "t", project: "ALP" });
-    const first = await agent("save_comment", { issueId: "ALP-1", body: "1" });
-    const second = await agent("save_comment", { issueId: "ALP-1", body: "2" });
-    for (const [parent, body] of [
-      [first, "1a"],
-      [second, "2a"],
-      [first, "1b"],
-      [second, "2b"],
-    ] as const) {
-      await agent("save_comment", {
+    let first = "";
+    for (const body of ["1", "2", "3", "4", "5", "1a", "6"]) {
+      const c = await agent("save_comment", {
         issueId: "ALP-1",
         body,
-        parentId: parent.data.id,
+        ...(body === "1a" ? { parentId: first } : {}),
       });
+      if (body === "1") first = c.data.id;
     }
-    const bodies = (r: { data: { items: Array<{ body: string }> } }) =>
-      r.data.items.map((c) => c.body);
+    return { agent, services };
+  }
+  const bodies = (r: { data: { comments?: Array<{ body: string }> } }) =>
+    (r.data.comments ?? []).map((c) => c.body);
 
-    const asc = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "asc",
-    });
-    expect(bodies(asc)).toEqual(["1", "1a", "1b", "2", "2a", "2b"]);
-    const desc = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-    });
-    expect(bodies(desc)).toEqual(["2", "2a", "2b", "1", "1a", "1b"]);
-    const page1 = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-      limit: 4,
-    });
-    const page2 = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-      limit: 4,
-      cursor: page1.data.nextCursor,
-    });
-    expect([...bodies(page1), ...bodies(page2)]).toEqual(bodies(desc));
-    expect(page2.data).not.toHaveProperty("nextCursor");
+  it("returns the 3 newest comments oldest first, the total and a cursor to older ones", async () => {
+    const { agent } = await sevenComments();
+    const page1 = await agent("get_issue", { id: "ALP-1" });
+    expect(bodies(page1)).toEqual(["5", "1a", "6"]);
+    expect(page1.data.comments[1].parentId).toBeTruthy();
+    expect(page1.data.commentCount).toBe(7);
+    expect(typeof page1.data.commentsNextCursor).toBe("string");
 
-    const switched = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "asc",
-      limit: 4,
-      cursor: page1.data.nextCursor,
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page1.data.commentsNextCursor,
     });
-    expect(switched.isError).toBe(true);
-    expect(switched.text).toContain("Invalid cursor");
+    expect(bodies(page2)).toEqual(["2", "3", "4"]);
+    expect(page2.data.commentCount).toBe(7);
+    const page3 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page2.data.commentsNextCursor,
+    });
+    expect(bodies(page3)).toEqual(["1"]);
+    expect(page3.data).not.toHaveProperty("commentsNextCursor");
   });
 
-  it("errors on an unknown issue", async () => {
+  it("takes commentsLimit up to 50", async () => {
+    const { agent } = await sevenComments();
+    const all = await agent("get_issue", { id: "ALP-1", commentsLimit: 50 });
+    expect(bodies(all)).toEqual(["1", "2", "3", "4", "5", "1a", "6"]);
+    expect(all.data).not.toHaveProperty("commentsNextCursor");
+    const two = await agent("get_issue", { id: "ALP-1", commentsLimit: 2 });
+    expect(bodies(two)).toEqual(["1a", "6"]);
+    const tooMany = await agent("get_issue", {
+      id: "ALP-1",
+      commentsLimit: 51,
+    });
+    expect(tooMany.isError).toBe(true);
+  });
+
+  it("pages from where the last page ended, even after a new comment or with another limit", async () => {
+    const { agent } = await sevenComments();
+    const page1 = await agent("get_issue", { id: "ALP-1" });
+    expect(bodies(page1)).toEqual(["5", "1a", "6"]);
+    await agent("save_comment", { issueId: "ALP-1", body: "7" });
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page1.data.commentsNextCursor,
+      commentsLimit: 10,
+    });
+    expect(bodies(page2)).toEqual(["1", "2", "3", "4"]);
+    expect(page2.data.commentCount).toBe(8);
+    expect(page2.data).not.toHaveProperty("commentsNextCursor");
+  });
+
+  it("breaks createdAt ties by id, so pages split comments made in the same instant", async () => {
+    const { connect, sqlite } = await start();
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "t", project: "ALP" });
+    for (const body of ["a", "b", "c", "d"]) {
+      await agent("save_comment", { issueId: "ALP-1", body });
+    }
+    sqlite
+      .prepare("UPDATE comments SET created_at = ?")
+      .run("2026-01-01T00:00:00.000Z");
+    const page1 = await agent("get_issue", { id: "ALP-1", commentsLimit: 2 });
+    expect(bodies(page1)).toEqual(["c", "d"]);
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsLimit: 2,
+      commentsCursor: page1.data.commentsNextCursor,
+    });
+    expect(bodies(page2)).toEqual(["a", "b"]);
+    expect(page2.data).not.toHaveProperty("commentsNextCursor");
+  });
+
+  it("rejects a malformed comments cursor", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issue", { id: "ALP-1", commentsCursor: "!!" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Invalid cursor");
+  });
+
+  it("reports commentCount 0 on an issue without comments", async () => {
     const { connect } = await start();
-    const call = await connect("agent");
-    expect((await call("list_comments", { issueId: "ALP-9" })).text).toContain(
-      "not found",
-    );
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "quiet", project: "ALP" });
+    const res = await agent("get_issue", { id: "ALP-1" });
+    expect(res.data.commentCount).toBe(0);
+    expect(res.data).not.toHaveProperty("comments");
+  });
+
+  it("leaves comments out entirely when include omits them", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issue", {
+      id: "ALP-1",
+      include: ["children"],
+    });
+    expect(res.data).not.toHaveProperty("comments");
+    expect(res.data).not.toHaveProperty("commentCount");
+  });
+
+  it("keeps the dashboard path whole: the service still returns every comment", async () => {
+    const { services } = await sevenComments();
+    const flat = services.issues
+      .get("ALP-1", ["comments"])
+      .comments.flatMap((t) => [t, ...t.replies]);
+    expect(flat).toHaveLength(7);
+  });
+
+  it("applies the same default to the ids form", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issue", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+    });
+    expect(bodies({ data: res.data.items[0] })).toEqual(["5", "1a", "6"]);
+    expect(res.data.items[0].commentCount).toBe(7);
+    expect(typeof res.data.items[0].commentsNextCursor).toBe("string");
   });
 });
 
@@ -702,8 +849,10 @@ describe("save_issue atomic comment and delta edits", () => {
       comment: "  Picked this up.  ",
     });
     expect(res.isError).toBe(false);
-    expect(res.data.labels).toEqual(["bug"]);
     expect(res.data.commentId).toEqual(expect.any(String));
+    expect((await call("get_issue", { id: "ALP-1" })).data.labels).toEqual([
+      "bug",
+    ]);
     const got = services.issues.get("ALP-1", ["comments", "activity"]);
     expect(got.comments).toHaveLength(1);
     expect(got.comments[0]).toMatchObject({
@@ -874,16 +1023,14 @@ describe("save_issue atomic comment and delta edits", () => {
       project: "ALP",
       labels: ["bug", "needs-triage"],
     });
-    const res = await call("save_issue", {
+    const res = await saveThenGet(call, {
       id: "ALP-1",
       addLabels: ["in-review"],
       removeLabels: ["needs-triage"],
     });
     expect(res.isError).toBe(false);
     expect([...res.data.labels].sort()).toEqual(["bug", "in-review"]);
-    // Labels alone return no relations block.
-    expect(res.data.relations).toBeUndefined();
-    const again = await call("save_issue", {
+    const again = await saveThenGet(call, {
       id: "ALP-1",
       addLabels: ["bug"],
       removeLabels: ["feature"],
@@ -903,7 +1050,7 @@ describe("save_issue atomic comment and delta edits", () => {
       blocks: ["ALP-3"],
       related: ["ALP-4"],
     });
-    const res = await call("save_issue", {
+    const res = await saveThenGet(call, {
       id: "ALP-1",
       addBlockedBy: ["ALP-5"],
       removeBlocks: ["ALP-3"],
@@ -925,14 +1072,14 @@ describe("save_issue atomic comment and delta edits", () => {
     services.labels.create({ name: "bet-too", project: "BET" });
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP" });
-    const delta = await call("save_issue", {
+    const delta = await saveThenGet(call, {
       id: "ALP-1",
       project: "BET",
       addLabels: ["bet-only"],
     });
     expect(delta.isError, delta.text).toBe(false);
     expect(delta.data).toMatchObject({ project: "BET", labels: ["bet-only"] });
-    const replace = await call("save_issue", {
+    const replace = await saveThenGet(call, {
       id: "ALP-2",
       project: "BET",
       labels: ["bet-too"],
@@ -947,7 +1094,7 @@ describe("save_issue atomic comment and delta edits", () => {
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP", blocks: ["ALP-1"] });
     // ALP-2 blocks ALP-1; flip it so ALP-1 blocks ALP-2.
-    const flip = await call("save_issue", {
+    const flip = await saveThenGet(call, {
       id: "ALP-1",
       addBlocks: ["ALP-2"],
       removeBlockedBy: ["ALP-2"],
@@ -956,7 +1103,7 @@ describe("save_issue atomic comment and delta edits", () => {
     expect(ids(flip.data.relations.blocks)).toEqual(["ALP-2"]);
     expect(flip.data.relations.blockedBy).toEqual([]);
     // A replace on one side and a delta on the other also removes first.
-    const back = await call("save_issue", {
+    const back = await saveThenGet(call, {
       id: "ALP-1",
       blockedBy: ["ALP-2"],
       removeBlocks: ["ALP-2"],
@@ -1006,7 +1153,7 @@ describe("save_issue atomic comment and delta edits", () => {
     const call = await connect("agent");
     await call("save_issue", { title: "a", project: "ALP" });
     await call("save_issue", { title: "b", project: "ALP" });
-    const res = await call("save_issue", {
+    const ack = await call("save_issue", {
       title: "c",
       project: "ALP",
       addLabels: ["feature"],
@@ -1014,12 +1161,13 @@ describe("save_issue atomic comment and delta edits", () => {
       addBlocks: ["ALP-2"],
       addRelated: ["ALP-1"],
     });
-    expect(res.isError).toBe(false);
+    expect(ack.isError).toBe(false);
+    expect(ack.data.commentId).toBeUndefined();
+    const res = await call("get_issue", { id: ack.data.identifier });
     expect(res.data.labels).toEqual(["feature"]);
     expect(ids(res.data.relations.blockedBy)).toEqual(["ALP-1"]);
     expect(ids(res.data.relations.blocks)).toEqual(["ALP-2"]);
     expect(ids(res.data.relations.related)).toEqual(["ALP-1"]);
-    expect(res.data.commentId).toBeUndefined();
   });
 });
 

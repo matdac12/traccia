@@ -223,181 +223,35 @@
     }
   },
   {
-    "name": "delete_attachment",
-    "description": "Soft-delete an attachment (restorable). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).",
+    "name": "delete",
+    "description": "Soft-delete an item and what hangs off it (an issue takes its sub-issues, comments and attachments; a milestone's issues stay, unlinked). Restorable via restore. purge=true permanently removes an already-deleted item: agents may purge memories and documents only (others need ALLOW_AGENT_PURGE).",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "issue",
+            "comment",
+            "project",
+            "milestone",
+            "attachment",
+            "memory",
+            "document"
+          ]
+        },
         "id": {
           "type": "string",
           "minLength": 1,
-          "description": "Attachment id."
+          "description": "Identifier for issues; key, name or id for projects."
         },
         "purge": {
-          "default": false,
           "type": "boolean"
         }
       },
       "required": [
+        "type",
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_comment",
-    "description": "Soft-delete a comment and its replies (restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Comment id."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_document",
-    "description": "Soft-delete a document (restorable via restore). purge=true permanently removes an already-deleted document and its file; agents may purge documents.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Document id."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_issue",
-    "description": "Soft-delete an issue with its sub-issues, comments and attachments (restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Issue identifier."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_memory",
-    "description": "Soft-delete a memory (restorable via restore). purge=true permanently removes an already-deleted memory; agents may purge memories.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Memory id."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_milestone",
-    "description": "Soft-delete a milestone; its issues are kept with milestone cleared (restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Milestone id."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "delete_project",
-    "description": "Soft-delete a project (hides its milestones and issues; restorable via restore). purge=true permanently removes an already-deleted item; only actor 'you' (agents need ALLOW_AGENT_PURGE).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "project": {
-          "type": "string",
-          "description": "Project key, name or id."
-        },
-        "purge": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "project"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
@@ -478,54 +332,22 @@
   },
   {
     "name": "get_issue",
-    "description": "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log.",
+    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string",
-          "description": "Issue identifier (ABC-123)."
+          "description": "Issue identifier (ABC-123).",
+          "type": "string"
         },
-        "include": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "comments",
-              "attachments",
-              "activity",
-              "children",
-              "relations"
-            ]
-          }
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "get_issues",
-    "description": "Get up to 20 issues in one call, each shaped like get_issue. `include` defaults to children, relations (add 'comments' etc. explicitly). Unknown or deleted ids go to notFound.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
         "ids": {
+          "description": "Several identifiers or ids; unknown ones go to notFound.",
           "minItems": 1,
           "maxItems": 20,
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "description": "Issue identifiers (ABC-123) or ids."
+          }
         },
         "include": {
           "type": "array",
@@ -539,11 +361,18 @@
               "relations"
             ]
           }
+        },
+        "commentsLimit": {
+          "description": "Default 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "commentsCursor": {
+          "description": "Previous commentsNextCursor: the page before it.",
+          "type": "string"
         }
       },
-      "required": [
-        "ids"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": {
@@ -606,49 +435,6 @@
       },
       "required": [
         "project"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "list_comments",
-    "description": "List an issue's comments oldest first, replies right after their parent (parentId set).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "issueId": {
-          "type": "string",
-          "description": "Issue identifier (ABC-123)."
-        },
-        "includeDeleted": {
-          "type": "boolean"
-        },
-        "order": {
-          "description": "desc: newest threads first; replies stay oldest first.",
-          "type": "string",
-          "enum": [
-            "asc",
-            "desc"
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 250
-        },
-        "cursor": {
-          "description": "Previous nextCursor.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "issueId"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
@@ -1439,20 +1225,6 @@
     },
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "whoami",
-    "description": "The actor ('agent' or 'you') and token name this connection writes as.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {}
-    },
-    "annotations": {
-      "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
