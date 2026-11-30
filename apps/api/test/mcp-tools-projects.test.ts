@@ -422,6 +422,9 @@ describe("get_project briefing", () => {
     issue(open.id, "done");
     issue(open.id, "in_progress");
     rules("Empty");
+    // Canceled issues do not count: all canceled is like no issues yet.
+    const canceled = rules("Canceled");
+    issue(canceled.id, "canceled");
 
     const got = await call(agent, "get_project", { project: "Alpha" });
     const byName = Object.fromEntries(
@@ -435,6 +438,7 @@ describe("get_project briefing", () => {
     });
     expect(byName.Open.description).toBe("Open rules");
     expect(byName.Empty.description).toBe("Empty rules");
+    expect(byName.Canceled.description).toBe("Canceled rules");
 
     // list_milestones still returns every milestone's rules.
     const listed = await call(agent, "list_milestones", { project: "Alpha" });

@@ -21,7 +21,8 @@ import { mcpServices } from "./services.js";
 /**
  * Milestone rows as tool output: project name, progress, `deleted` flag.
  * `withDescription: "unfinished"` keeps the description only while issues
- * remain open or none exist yet (finished = every non-canceled issue done).
+ * remain open or none exist yet (finished = at least one non-canceled issue,
+ * all of them done).
  */
 export function milestoneView(
   stats: Services["stats"],
