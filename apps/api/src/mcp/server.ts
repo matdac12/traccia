@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Tool, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { AppContainer } from "../rest/env.js";
-import { strictInput } from "./schema.js";
+import { strictInput, trimInputSchema } from "./schema.js";
 import {
   type AttachmentToolDeps,
   registerAttachmentTools,
@@ -29,19 +29,42 @@ export type McpContext = {
 /**
  * Returned on `initialize`. At most 1,500 characters; the first 512 stand on
  * their own (clients may cut there) and carry the highest-signal guidance.
- * Names the token's actor, which is what `whoami` used to report.
+ * Names the token's actor, which is what `whoami` used to report. A profile
+ * hears only about the tools it serves: `worker` has no delete or restore,
+ * `readonly` no writes at all (and no actor line).
  */
-export const mcpServerInstructions = (actor: Actor) =>
-  [
-    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many with get_issue ids. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
+export function mcpServerInstructions(
+  actor: Actor,
+  profile: McpProfile = "full",
+): string {
+  const writes = profile !== "readonly";
+  const deletes = profile === "full";
+  const head = [
+    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true.',
+    writes &&
+      "save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys).",
+    "Read many with get_issue ids.",
+    writes &&
+      "Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues.",
+    deletes && "Deletes are soft (restore undoes them).",
+  ];
+  return [
+    head.filter(Boolean).join(" "),
     "",
     "More:",
     "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text and the 3 newest comments (commentsCursor pages back). Page with nextCursor.",
-    "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
-    "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
-    "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
-    `- Writes are attributed to: ${actor}.`,
-  ].join("\n");
+    writes &&
+      "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
+    writes
+      ? "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment."
+      : "- Durable project knowledge: list_memories, get_memory. Files: list_documents, get_document.",
+    deletes &&
+      "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
+    writes && `- Writes are attributed to: ${actor}.`,
+  ]
+    .filter((line) => line !== false)
+    .join("\n");
+}
 
 /** The instructions an `agent` token gets (the common case). */
 export const MCP_SERVER_INSTRUCTIONS = mcpServerInstructions("agent");
@@ -78,7 +101,7 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: "traccia", version: pkg.version },
-    { instructions: mcpServerInstructions(ctx.actor) },
+    { instructions: mcpServerInstructions(ctx.actor, profile) },
   );
 
   registerIssueTools(server, ctx);
@@ -111,9 +134,8 @@ export function createMcpServer(
 }
 
 /**
- * Post-processes `tools/list`: strict inputs would add a top-level
- * `additionalProperties: false` to every tool; the refusal message carries
- * that information when it matters, so the list does not pay for it.
+ * Post-processes `tools/list` (paid in every agent's context): drops what
+ * carries no information for an agent, see `trimInputSchema`.
  */
 function trimToolList(server: McpServer) {
   const handlers = (
@@ -125,10 +147,7 @@ function trimToolList(server: McpServer) {
   if (!list) throw new Error("tools/list handler not found (SDK changed?)");
   handlers.set("tools/list", async (...args) => {
     const result = (await list(...args)) as { tools: Tool[] };
-    for (const tool of result.tools) {
-      delete (tool.inputSchema as { additionalProperties?: unknown })
-        .additionalProperties;
-    }
+    for (const tool of result.tools) trimInputSchema(tool.inputSchema);
     return result;
   });
 }

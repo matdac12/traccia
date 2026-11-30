@@ -29,7 +29,7 @@ export const RETURNS: Record<string, string> = {
   list_projects:
     "`{ items, nextCursor? }`. Each project: `id`, `key`, `name`, `status`, `issueCounts` (per status), `deleted`.",
   get_project:
-    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.",
+    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.",
   save_project:
     "`{ id, key, updatedAt }`. Read the project with `get_project`.",
   list_milestones:
@@ -142,7 +142,7 @@ export function renderToolDocs(tools: Tool[], profiles: ProfileTools): string {
     "",
     "## Profiles",
     "",
-    "A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.",
+    "A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`. The server instructions sent on `initialize` mention only the tools the profile serves.",
     "",
     `- \`/mcp\` or \`/mcp?profile=full\`: all ${profiles.full.length} tools.`,
     `- \`/mcp?profile=worker\`: \`worker\` (${profiles.worker.length} tools), the read-only tools plus the everyday writes: ${inlineList(profiles.worker.filter((n) => !profiles.readonly.includes(n)))}. Not served: ${inlineList(profiles.full.filter((n) => !profiles.worker.includes(n)))}.`,

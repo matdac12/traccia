@@ -8,7 +8,7 @@ Failures come back as an `isError` result with a message you can act on. Success
 
 ## Profiles
 
-A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.
+A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`. The server instructions sent on `initialize` mention only the tools the profile serves.
 
 - `/mcp` or `/mcp?profile=full`: all 23 tools.
 - `/mcp?profile=worker`: `worker` (18 tools), the read-only tools plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. Not served: `save_project`, `save_milestone`, `save_issue_label`, `restore`, `delete`.
@@ -50,7 +50,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | --- | --- | --- | --- |
 | `query` | string | no | Full-text search (titles, descriptions, comments). |
 | `project` | string | no | Project key, name or id. |
-| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). "open" = all four unresolved. |
+| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). "open" = all four unresolved. |
 | `assignee` | `agent` \| `you` \| `none` | no |  |
 | `label` | string \| string[] | no | Label name(s); all required. |
 | `milestone` | string | no | Milestone name or id. |
@@ -96,7 +96,7 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `project` | string | no | Project key, name or id. |
 | `description` | string | no | Markdown; replaces the whole text. |
 | `descriptionEdits` | object[] | no | Update only, not with description: exact replacements applied in order; each oldText must match once. |
-| `status` | string | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). Default: Backlog. |
+| `status` | string | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). Default: Backlog. |
 | `priority` | integer \| string | no | 0/none, 1/urgent, 2/high, 3/medium, 4/low. |
 | `estimate` | integer \| null | no |  |
 | `assignee` | `agent` \| `you` \| null | no | null unassigns. |
@@ -315,9 +315,8 @@ Project briefing in one call: description, milestones (progress; rules only for 
 | --- | --- | --- | --- |
 | `project` | string | yes | Project key, name or id. |
 | `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
-| `includeMilestones` | boolean | no | Default true; ignored when include is given. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.
 
 **Profiles:** full, worker, readonly
 

@@ -42,7 +42,7 @@ import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
 export const STATUS_HELP =
-  "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok).";
+  "Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok).";
 const PRIORITY_HELP = "0/none, 1/urgent, 2/high, 3/medium, 4/low.";
 
 const status = z.string();

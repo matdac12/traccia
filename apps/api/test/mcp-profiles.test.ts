@@ -134,6 +134,37 @@ describe("MCP server instructions", () => {
     expect(c.getInstructions()).toContain("Writes are attributed to: agent.");
   });
 
+  it("readonly instructions describe no write tool and no actor line", async () => {
+    const c = await connect("?profile=readonly");
+    const text = c.getInstructions() ?? "";
+    expect(text).toBe(mcpServerInstructions("agent", "readonly"));
+    for (const word of [
+      "save_",
+      "batch_create_issues",
+      "create_",
+      "update_document",
+      "restore",
+      "delete",
+      "purge",
+      "Writes are attributed",
+    ]) {
+      expect(text, word).not.toContain(word);
+    }
+    expect(text).toContain("get_project");
+    expect(text).toContain("get_issue ids");
+  });
+
+  it("worker instructions keep the everyday writes, not delete or restore", async () => {
+    const c = await connect("?profile=worker");
+    const text = c.getInstructions() ?? "";
+    expect(text).toBe(mcpServerInstructions("agent", "worker"));
+    expect(text).toContain("save_issue");
+    expect(text).toContain("batch_create_issues");
+    expect(text).not.toContain("restore");
+    expect(text).not.toContain("purge");
+    expect(text.split("\n").at(-1)).toBe("- Writes are attributed to: agent.");
+  });
+
   it("stays within 1,500 characters", () => {
     expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
     expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);

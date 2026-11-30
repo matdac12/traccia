@@ -27,6 +27,30 @@ export function strictInput(schema: unknown): unknown {
   });
 }
 
+/**
+ * Trims a tool's JSON Schema in place for `tools/list`: the top-level
+ * `$schema` (the same URL on every tool) and `additionalProperties` (strict
+ * input refuses unknown keys with a better message), and zod's
+ * `±Number.MAX_SAFE_INTEGER` bounds on every integer, which say nothing.
+ */
+export function trimInputSchema(schema: Record<string, unknown>): void {
+  delete schema.$schema;
+  delete schema.additionalProperties;
+  dropSafeIntBounds(schema);
+}
+
+function dropSafeIntBounds(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) dropSafeIntBounds(item);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  const obj = node as Record<string, unknown>;
+  if (obj.minimum === Number.MIN_SAFE_INTEGER) delete obj.minimum;
+  if (obj.maximum === Number.MAX_SAFE_INTEGER) delete obj.maximum;
+  for (const value of Object.values(obj)) dropSafeIntBounds(value);
+}
+
 function unknownFieldsMessage(keys: string[], fields: string[]): string {
   const hint = (key: string) => {
     const meant = FIELD_HINTS[key];
