@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { requireAuth } from "./auth/middleware.js";
 import { createOAuthMetadataRoutes } from "./auth/oauth-metadata.js";
 import type { OAuthHardeningOptions } from "./auth/oauth-limits.js";
@@ -33,6 +34,10 @@ export function createApp(
   oauthHardening?: OAuthHardeningOptions,
 ) {
   const app = new Hono<AppEnv>();
+  // gzip/deflate for clients that ask (Accept-Encoding): JSON and text
+  // bodies over 1 KB, never event streams, partial (206) or no-transform
+  // responses, or already-compressed media.
+  app.use(compress());
   app.use(requestContext(container));
   app.onError(errorHandler);
   app.notFound(notFoundHandler);
