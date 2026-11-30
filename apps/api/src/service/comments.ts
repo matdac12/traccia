@@ -8,7 +8,18 @@ import {
   type UpdateCommentInput,
   updateCommentInputSchema,
 } from "@traccia/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  or,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { comments, issues } from "../db/schema.js";
 import { newId } from "../ids.js";
 import { nowIso } from "../time.js";
@@ -84,6 +95,64 @@ export function listIssueComments(
     if (c.parentId !== null) threads.get(c.parentId)?.replies.push(c);
   }
   return [...threads.values()];
+}
+
+/**
+ * One page of an issue's live comments, flat (replies carry `parentId`),
+ * read in SQL: the `limit` newest strictly before `before` (by `createdAt`,
+ * then id), returned oldest first. A reply of a hidden parent is hidden, as
+ * in `listIssueComments`. `total` counts every live comment of the issue and
+ * `more` says whether older ones remain before this page.
+ */
+export function pageIssueComments(
+  db: DbHandle,
+  issueId: string,
+  page: { limit: number; before?: { createdAt: string; id: string } },
+): { comments: Comment[]; total: number; more: boolean } {
+  const parent = alias(comments, "parent");
+  const liveParents = db
+    .select({ id: parent.id })
+    .from(parent)
+    .where(
+      and(
+        eq(parent.issueId, issueId),
+        isNull(parent.deletedAt),
+        isNull(parent.parentId),
+      ),
+    );
+  const visible = and(
+    eq(comments.issueId, issueId),
+    isNull(comments.deletedAt),
+    or(isNull(comments.parentId), inArray(comments.parentId, liveParents)),
+  );
+  const { before } = page;
+  const rows = db
+    .select()
+    .from(comments)
+    .where(
+      and(
+        visible,
+        before
+          ? or(
+              lt(comments.createdAt, before.createdAt),
+              and(
+                eq(comments.createdAt, before.createdAt),
+                lt(comments.id, before.id),
+              ),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(comments.createdAt), desc(comments.id))
+    .limit(page.limit + 1)
+    .all();
+  const total =
+    db.select({ n: count() }).from(comments).where(visible).get()?.n ?? 0;
+  return {
+    comments: rows.slice(0, page.limit).reverse(),
+    total,
+    more: rows.length > page.limit,
+  };
 }
 
 /**

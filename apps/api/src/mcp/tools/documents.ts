@@ -9,7 +9,6 @@ import {
   toDocument,
 } from "../../service/documents.js";
 import { ValidationError } from "../../service/errors.js";
-import { createServices } from "../../service/index.js";
 import { StorageNotFoundError } from "../../storage/index.js";
 import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
@@ -30,6 +29,7 @@ import {
 } from "./helpers.js";
 import { ack, compactObject } from "./present.js";
 import { runLogged } from "./run.js";
+import { mcpServices } from "./services.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
 
@@ -77,12 +77,7 @@ export function registerDocumentTools(
   deps: AttachmentToolDeps,
 ) {
   const { config } = ctx.container;
-  const { documents, projects } = createServices({
-    db: ctx.container.db,
-    defaultIssueKey: config.defaultIssueKey,
-    allowAgentPurge: config.allowAgentPurge,
-    storage: deps.storage,
-  });
+  const { documents, projects } = mcpServices(ctx, deps.storage);
   const urlFor = (id: string) =>
     `${config.baseUrl.replace(/\/+$/, "")}/files/doc/${id}`;
   /** `project` is the project key. */

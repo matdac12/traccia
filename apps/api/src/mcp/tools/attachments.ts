@@ -3,7 +3,6 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { ValidationError } from "../../service/errors.js";
-import { createServices } from "../../service/index.js";
 import {
   type AttachmentStorage,
   AttachmentValidationError,
@@ -17,6 +16,7 @@ import { runTool, toolResult } from "../errors.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import type { SourceFetcher } from "../ssrf-fetch.js";
+import { mcpServices } from "./services.js";
 
 /** Largest image `get_attachment` will inline as an image content block. */
 export const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -81,14 +81,9 @@ export function registerAttachmentTools(
   deps: AttachmentToolDeps,
 ): void {
   const { container, actor } = ctx;
-  const { config, db, logger } = container;
+  const { config, logger } = container;
   const { storage, fetchSource } = deps;
-  const { attachments } = createServices({
-    db,
-    defaultIssueKey: config.defaultIssueKey,
-    allowAgentPurge: config.allowAgentPurge,
-    storage,
-  });
+  const { attachments } = mcpServices(ctx, storage);
   const urlFor = (id: string) =>
     `${config.baseUrl.replace(/\/+$/, "")}/files/${id}`;
   const run = (

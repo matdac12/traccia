@@ -67,7 +67,7 @@ export async function listTools(profile: McpProfile = "full"): Promise<Tool[]> {
   const { db } = createTestDb();
   const logger = createLogger(config.logLevel, () => {});
   const server = createMcpServer(
-    { container: { config, db, logger }, actor: "agent", tokenName: "docs" },
+    { container: { config, db, logger }, actor: "agent" },
     { attachments: {} as never },
     profile,
   );

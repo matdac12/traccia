@@ -10,11 +10,21 @@ import { z } from "zod";
 import type { Db } from "../../db/connection.js";
 import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
-import { createCommentTx } from "../../service/comments.js";
+import {
+  type Attachment,
+  listIssueAttachments,
+} from "../../service/attachments.js";
+import {
+  type Comment,
+  createCommentTx,
+  listIssueComments,
+  pageIssueComments,
+} from "../../service/comments.js";
 import {
   type Issue,
   type IssueDetail,
   type IssueUpdateHook,
+  findIssues,
   resolveIssue,
 } from "../../service/issues.js";
 import { attachLabels, detachLabels } from "../../service/labels.js";
@@ -31,7 +41,6 @@ import { strictObject } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
-  attachmentsByComment,
   compactIssue,
   compactIssues,
   compactObject,
@@ -285,7 +294,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           "children",
           "relations",
         ];
-        const issue = services.issues.get(id as string, sections);
+        const issue = services.issues.get(
+          id as string,
+          detailSections(sections),
+        );
         const refs = loadRefs(db, [issue]);
         return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
@@ -389,28 +401,18 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     include: IssueInclude[],
     page: CommentsPage,
   ) {
-    /** The issue, or undefined if `ref` names no live issue. */
-    const find = (ref: string): IssueDetail | undefined => {
-      try {
-        return services.issues.get(ref, include);
-      } catch (err) {
-        if (err instanceof ServiceError && err.code === "not_found") {
-          return undefined;
-        }
-        throw err;
-      }
-    };
+    // Case-insensitive: identifiers are, and stored ULIDs are upper case,
+    // so a lower-case ULID matches upper-cased (see `findIssues`).
+    const live = findIssues(db, ids);
     const seenKeys = new Set<string>();
     const seenIds = new Set<string>();
-    const found: IssueDetail[] = [];
+    const rows: Issue[] = [];
     const notFound: string[] = [];
     for (const ref of ids) {
-      // Case-insensitive: identifiers are, and stored ULIDs are upper
-      // case, so a lower-case ULID is retried upper-cased.
       const key = ref.toUpperCase();
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
-      const issue = find(ref) ?? (key === ref ? undefined : find(key));
+      const issue = live.get(ref);
       if (!issue) {
         notFound.push(ref);
         continue;
@@ -418,8 +420,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       // An identifier and the ULID of the same issue count once.
       if (seenIds.has(issue.id)) continue;
       seenIds.add(issue.id);
-      found.push(issue);
+      rows.push(issue);
     }
+    const found = services.issues.getMany(rows, detailSections(include));
     const refs = loadRefs(db, found);
     return {
       items: found.map((issue) =>
@@ -485,7 +488,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...rest, title, project: projectRef, milestoneId },
       saved.hook,
     );
-    return presentSaved(created.identifier, saved.commentId());
+    return presentSaved(created, saved.commentId());
   }
 
   function updateIssue(
@@ -508,13 +511,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     // atomically: any failure leaves the issue untouched.
     const { labels, ...deltas } = edits;
     const saved = saveHook(deltas, comment);
-    services.issues.update(
+    const updated = services.issues.update(
       actor,
       issue.identifier,
       { ...fields, labels, milestoneId },
       saved.hook,
     );
-    return presentSaved(issue.identifier, saved.commentId());
+    return presentSaved(updated, saved.commentId());
   }
 
   /**
@@ -568,9 +571,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     return { hook, commentId: () => commentId };
   }
 
-  /** The compact ack: the agent already has what it sent; get_issue reads the rest. */
-  function presentSaved(identifier: string, commentId?: string) {
-    return toolResult(issueAck(resolveIssue(db, identifier), commentId));
+  /**
+   * The compact ack: the agent already has what it sent; get_issue reads the
+   * rest. `issue` is the row the save returned: labels, relations and
+   * comments never touch the issue row, so it is the stored one.
+   */
+  function presentSaved(issue: Issue, commentId?: string) {
+    return toolResult(issueAck(issue, commentId));
   }
 }
 
@@ -600,45 +607,84 @@ export type CommentsPage = { limit?: number; cursor?: string };
 
 /**
  * One page of an issue's comments, counted back from the newest (by
- * `createdAt`, then id) and returned oldest first. Replies carry `parentId`.
- * The cursor holds the oldest comment returned, so the next page is
- * everything strictly older: new comments or another limit never repeat or
- * skip one.
+ * `createdAt`, then id) and returned oldest first, with the total. Replies
+ * carry `parentId`. The cursor holds the oldest comment returned, so the
+ * next page is everything strictly older: new comments or another limit
+ * never repeat or skip one.
+ *
+ * Read in SQL, whose byte order matches the original `localeCompare` order
+ * for the stamps and ids comments are stored with. A cursor in any other
+ * form (we never hand one out, but it was accepted) keeps the original
+ * in-memory paging, so it answers exactly as before.
  */
-function pageComments<T extends { id: string; createdAt: string }>(
-  all: T[],
-  page: CommentsPage,
-): { comments: T[]; nextCursor?: string } {
+function pageComments(db: Db, issueId: string, page: CommentsPage) {
   const limit = page.limit ?? DEFAULT_COMMENTS;
-  const key = (c: { createdAt: string; id: string }) =>
-    `${c.createdAt} ${c.id}`;
-  const oldestFirst = [...all].sort((a, b) => key(a).localeCompare(key(b)));
-  let older = oldestFirst;
+  let before: { createdAt: string; id: string } | undefined;
   if (page.cursor) {
     const c = decodeCursor(page.cursor) as { t?: unknown; i?: unknown };
     if (typeof c.t !== "string" || typeof c.i !== "string") {
       throw new ServiceError("validation_error", "Invalid cursor");
     }
-    const before = key({ createdAt: c.t, id: c.i });
-    older = oldestFirst.filter((x) => key(x).localeCompare(before) < 0);
+    before = { createdAt: c.t, id: c.i };
   }
-  const comments = older.slice(Math.max(older.length - limit, 0));
+  const { comments, total, more } =
+    !before || isCanonicalCursor(before)
+      ? pageIssueComments(db, issueId, { limit, before })
+      : pageCommentsInMemory(db, issueId, limit, before);
   const first = comments[0];
   return {
     comments,
-    ...(first && older.length > comments.length
+    total,
+    ...(first && more
       ? { nextCursor: encodeCursor({ t: first.createdAt, i: first.id }) }
       : {}),
   };
+}
+
+/** A stamp as `nowIso` writes it and an upper-case ULID: what our cursors hold. */
+function isCanonicalCursor(c: { createdAt: string; id: string }): boolean {
+  return (
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(c.createdAt) &&
+    /^[0-9A-HJKMNP-TV-Z]{26}$/.test(c.id)
+  );
+}
+
+/** The original paging, for cursors not in canonical form. */
+function pageCommentsInMemory(
+  db: Db,
+  issueId: string,
+  limit: number,
+  before: { createdAt: string; id: string },
+) {
+  const key = (c: { createdAt: string; id: string }) =>
+    `${c.createdAt} ${c.id}`;
+  const all = listIssueComments(db, issueId).flatMap(
+    ({ replies, ...top }): Comment[] => [top, ...replies],
+  );
+  const oldestFirst = all.sort((a, b) => key(a).localeCompare(key(b)));
+  const cut = key(before);
+  const older = oldestFirst.filter((x) => key(x).localeCompare(cut) < 0);
+  const comments = older.slice(Math.max(older.length - limit, 0));
+  return { comments, total: all.length, more: older.length > comments.length };
+}
+
+/**
+ * The sections `services.issues.get` loads for a `get_issue` include:
+ * `presentIssueDetail` reads comments and attachments itself.
+ */
+function detailSections(include: readonly IssueInclude[]): IssueInclude[] {
+  return include.filter((s) => s !== "comments" && s !== "attachments");
 }
 
 /**
  * The `get_issue` item: the compact issue with the full description, plus
  * the requested `include` sections, empty ones (and empty relation lists)
  * omitted. `refs` must cover the issue (the `ids` form loads them once for
- * the whole batch). Comments are
- * one page (`commentsPage`, default the 3 newest) plus the total and a
- * cursor to older ones; REST and the dashboard still get every comment.
+ * the whole batch). `issue` comes from `services.issues.get` with
+ * `detailSections(include)`: comments and attachments are read here, the
+ * attachments once for both sections. Comments are one page
+ * (`commentsPage`, default the 3 newest) plus the total and a cursor to
+ * older ones; REST and the dashboard still get every comment.
  */
 export function presentIssueDetail(
   db: Db,
@@ -648,14 +694,21 @@ export function presentIssueDetail(
   commentsPage: CommentsPage = {},
 ) {
   const withComments = include.includes("comments");
-  const withAttachments = withComments
-    ? attachmentsByComment(db, issue.id)
-    : new Map();
-  const flat = issue.comments.flatMap(({ replies, ...top }) => [
-    top,
-    ...replies,
-  ]);
-  const page = withComments ? pageComments(flat, commentsPage) : undefined;
+  const withAttachments = include.includes("attachments");
+  const files =
+    withComments || withAttachments ? listIssueAttachments(db, issue.id) : [];
+  const filesByComment = new Map<string, Attachment[]>();
+  if (withComments) {
+    for (const a of files) {
+      if (!a.commentId) continue;
+      const list = filesByComment.get(a.commentId);
+      if (list) list.push(a);
+      else filesByComment.set(a.commentId, [a]);
+    }
+  }
+  const page = withComments
+    ? pageComments(db, issue.id, commentsPage)
+    : undefined;
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
@@ -666,14 +719,12 @@ export function presentIssueDetail(
     startedAt: issue.startedAt,
     completedAt: issue.completedAt,
     canceledAt: issue.canceledAt,
-    commentCount: withComments ? flat.length : undefined,
+    commentCount: page?.total,
     comments: page?.comments.map((c) =>
-      presentComment(c, withAttachments.get(c.id) ?? []),
+      presentComment(c, filesByComment.get(c.id) ?? []),
     ),
     commentsNextCursor: page?.nextCursor,
-    attachments: include.includes("attachments")
-      ? issue.attachments.map(presentAttachment)
-      : undefined,
+    attachments: withAttachments ? files.map(presentAttachment) : undefined,
     children: include.includes("children")
       ? issue.children.map(childItem)
       : undefined,

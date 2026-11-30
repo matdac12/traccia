@@ -18,15 +18,27 @@ import { mcpServices } from "./services.js";
 
 export function registerLabelTools(server: McpServer, ctx: McpContext) {
   const { projects, labels } = mcpServices(ctx);
-  const view = (l: Label) =>
-    compactObject({
+  /**
+   * A label as the tools show it. `names` caches project names for one call:
+   * a list holds global labels plus one project's, so one lookup, not one
+   * per label.
+   */
+  const view = (l: Label, names = new Map<string, string>()) => {
+    const projectName = (id: string) => {
+      let name = names.get(id);
+      if (name === undefined) {
+        name = projects.get(id, { includeDeleted: true }).name;
+        names.set(id, name);
+      }
+      return name;
+    };
+    return compactObject({
       id: l.id,
       name: l.name,
       color: l.color,
-      project: l.projectId
-        ? projects.get(l.projectId, { includeDeleted: true }).name
-        : undefined,
+      project: l.projectId ? projectName(l.projectId) : undefined,
     });
+  };
 
   defineTool(
     server,
@@ -46,9 +58,10 @@ export function registerLabelTools(server: McpServer, ctx: McpContext) {
         args,
       );
       const byId = new Map(rows.map((l) => [l.id, l]));
+      const names = new Map<string, string>();
       return {
         ...page,
-        items: page.items.map((i) => view(byId.get(i.id) as Label)),
+        items: page.items.map((i) => view(byId.get(i.id) as Label, names)),
       };
     },
   );

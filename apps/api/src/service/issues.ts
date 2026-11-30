@@ -10,7 +10,7 @@ import {
   type UpdateIssueInput,
   updateIssueInputSchema,
 } from "@traccia/shared";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { activity, issues, milestones } from "../db/schema.js";
 import { newId } from "../ids.js";
 import { nowIso } from "../time.js";
@@ -30,6 +30,7 @@ import { resolveProject } from "./projects.js";
 import {
   type IssueRelations,
   loadRelations,
+  loadRelationsMany,
   NO_RELATIONS,
 } from "./relations.js";
 import { indexIssue } from "./search-index.js";
@@ -81,6 +82,38 @@ export function resolveIssue(db: DbHandle, ref: string): Issue {
     .get();
   if (!row) throw new ServiceError("not_found", `Issue "${ref}" not found`);
   return row;
+}
+
+/**
+ * `resolveIssue` for many refs in one query: each ref that names a live
+ * issue maps to it. A ref matches like `resolveIssue(ref)`, then as an
+ * upper-cased ULID (stored ULIDs are upper case).
+ */
+export function findIssues(db: DbHandle, refs: string[]): Map<string, Issue> {
+  const found = new Map<string, Issue>();
+  if (!refs.length) return found;
+  const upper = refs.map((r) => r.toUpperCase());
+  const rows = db
+    .select()
+    .from(issues)
+    .where(
+      and(
+        or(
+          inArray(issues.id, [...new Set([...refs, ...upper])]),
+          inArray(issues.identifier, [...new Set(upper)]),
+        ),
+        isNull(issues.deletedAt),
+      ),
+    )
+    .all();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const byIdentifier = new Map(rows.map((r) => [r.identifier, r]));
+  refs.forEach((ref, i) => {
+    const key = upper[i] as string;
+    const hit = byId.get(ref) ?? byIdentifier.get(key) ?? byId.get(key);
+    if (hit) found.set(ref, hit);
+  });
+  return found;
 }
 
 export function assertMilestoneInProject(
@@ -283,6 +316,66 @@ export function createIssuesService(ctx: ServiceContext) {
               .all()
           : [],
       };
+    },
+
+    /**
+     * `get` for issues already read (see `findIssues`), with relations,
+     * children and activity loaded in one query each for the whole batch;
+     * comments and attachments are still read per issue.
+     */
+    getMany(rows: Issue[], include: IssueInclude[] = []): IssueDetail[] {
+      const ids = rows.map((r) => r.id);
+      const has = (s: IssueInclude) => include.includes(s) && ids.length > 0;
+      const relations = has("relations")
+        ? loadRelationsMany(ctx.db, ids)
+        : undefined;
+      /** Rows by issue id, in query order; one pass. */
+      const group = <T>(list: T[], key: (row: T) => string | null) => {
+        const out = new Map<string, T[]>();
+        for (const row of list) {
+          const k = key(row) as string;
+          const rows = out.get(k);
+          if (rows) rows.push(row);
+          else out.set(k, [row]);
+        }
+        return out;
+      };
+      const activities = has("activity")
+        ? group(
+            ctx.db
+              .select()
+              .from(activity)
+              .where(inArray(activity.issueId, ids))
+              .orderBy(asc(activity.createdAt), asc(activity.id))
+              .all(),
+            (a) => a.issueId,
+          )
+        : undefined;
+      const children = has("children")
+        ? group(
+            ctx.db
+              .select()
+              .from(issues)
+              .where(
+                and(inArray(issues.parentId, ids), isNull(issues.deletedAt)),
+              )
+              .orderBy(asc(issues.sortOrder), asc(issues.id))
+              .all(),
+            (c) => c.parentId,
+          )
+        : undefined;
+      return rows.map((issue) => ({
+        ...issue,
+        comments: include.includes("comments")
+          ? listIssueComments(ctx.db, issue.id)
+          : [],
+        attachments: include.includes("attachments")
+          ? listIssueAttachments(ctx.db, issue.id)
+          : [],
+        relations: relations?.get(issue.id) ?? NO_RELATIONS,
+        activity: activities?.get(issue.id) ?? [],
+        children: children?.get(issue.id) ?? [],
+      }));
     },
 
     /**

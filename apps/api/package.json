@@ -9,6 +9,7 @@
     "traccia": "tsx src/cli/index.ts",
     "tracker": "tsx src/cli/index.ts",
     "docs:tools": "tsx scripts/generate-mcp-tools-doc.ts",
+    "bench:mcp": "tsx scripts/bench-mcp.ts",
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "build": "node build.mjs"
