@@ -28,15 +28,13 @@
                 "type": "string"
               },
               "status": {
-                "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok).",
+                "description": "Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok).",
                 "type": "string"
               },
               "priority": {
                 "anyOf": [
                   {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
+                    "type": "integer"
                   },
                   {
                     "type": "string"
@@ -48,8 +46,7 @@
                 "anyOf": [
                   {
                     "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
+                    "minimum": 0
                   },
                   {
                     "type": "null"
@@ -122,8 +119,7 @@
       },
       "required": [
         "items"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -165,8 +161,7 @@
       "required": [
         "issueId",
         "filename"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -212,8 +207,7 @@
       "required": [
         "project",
         "filename"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -252,8 +246,7 @@
       "required": [
         "type",
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -280,8 +273,7 @@
       },
       "required": [
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -304,8 +296,7 @@
         "offset": {
           "description": "Character offset for text content (default 0).",
           "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+          "minimum": 0
         },
         "limit": {
           "description": "Max characters of text content to return (default 24000).",
@@ -320,8 +311,7 @@
       },
       "required": [
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -372,8 +362,7 @@
           "description": "Previous commentsNextCursor: the page before it.",
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -384,20 +373,26 @@
   },
   {
     "name": "get_memory",
-    "description": "Get a memory with its full markdown body.",
+    "description": "Get a memory (id) with its full markdown body, or up to 20 (ids) as { items, notFound }.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
+          "description": "Memory id.",
           "type": "string",
-          "minLength": 1,
-          "description": "Memory id."
+          "minLength": 1
+        },
+        "ids": {
+          "description": "Several ids; unknown or deleted ones go to notFound.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
-      },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -427,16 +422,11 @@
               "documents"
             ]
           }
-        },
-        "includeMilestones": {
-          "description": "Default true; ignored when include is given.",
-          "type": "boolean"
         }
       },
       "required": [
         "project"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -475,8 +465,7 @@
       },
       "required": [
         "project"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -504,8 +493,7 @@
           "description": "Previous nextCursor.",
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -529,7 +517,7 @@
           "type": "string"
         },
         "status": {
-          "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). \"open\" = all four unresolved.",
+          "description": "Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). \"open\" = all four unresolved.",
           "anyOf": [
             {
               "type": "string"
@@ -575,9 +563,7 @@
         "priority": {
           "anyOf": [
             {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
+              "type": "integer"
             },
             {
               "type": "string"
@@ -623,6 +609,7 @@
           "type": "boolean"
         },
         "limit": {
+          "description": "Default 25.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250
@@ -631,8 +618,7 @@
           "description": "Previous nextCursor.",
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -681,8 +667,7 @@
       },
       "required": [
         "project"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": true,
@@ -713,8 +698,7 @@
           "description": "Previous nextCursor.",
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -754,8 +738,7 @@
           "description": "Previous nextCursor.",
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": true,
@@ -790,8 +773,7 @@
       "required": [
         "type",
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -823,8 +805,7 @@
       },
       "required": [
         "body"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,
@@ -835,7 +816,7 @@
   },
   {
     "name": "save_issue",
-    "description": "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
+    "description": "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (list_issue_labels). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -872,19 +853,18 @@
             "required": [
               "oldText",
               "newText"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         "status": {
-          "description": "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). Default: Backlog.",
+          "description": "Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). Default: Backlog.",
           "type": "string"
         },
         "priority": {
           "anyOf": [
             {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
+              "type": "integer"
             },
             {
               "type": "string"
@@ -896,8 +876,7 @@
           "anyOf": [
             {
               "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
+              "minimum": 0
             },
             {
               "type": "null"
@@ -1016,8 +995,7 @@
         "expectedUpdatedAt": {
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": false,
@@ -1051,8 +1029,7 @@
             "null"
           ]
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": false,
@@ -1099,8 +1076,7 @@
         "expectedUpdatedAt": {
           "type": "string"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": false,
@@ -1141,8 +1117,7 @@
             }
           ]
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": false,
@@ -1182,8 +1157,7 @@
             "canceled"
           ]
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "annotations": {
       "readOnlyHint": false,
@@ -1220,8 +1194,7 @@
       },
       "required": [
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,

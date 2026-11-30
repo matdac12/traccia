@@ -13,9 +13,9 @@ import { createTestDb } from "../test/helpers/test-db.js";
 /** What a successful call returns. Tools declare no output schema, so this is written by hand. */
 export const RETURNS: Record<string, string> = {
   list_issues:
-    "`{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker.",
+    "`{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0).",
   get_issue:
-    "Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt`, `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.",
+    "Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.",
   save_issue:
     "A compact ack: `{ identifier, status, updatedAt, commentId? }` (`commentId` when `comment` was given). It does not echo what you sent; read the issue back with `get_issue`. The fields, sets, deltas and comment of one call commit together or not at all. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   batch_create_issues:
@@ -25,11 +25,11 @@ export const RETURNS: Record<string, string> = {
   create_attachment:
     "`{ id, filename, mimeType, sizeBytes, url, markdown }`. Paste `markdown` into a comment or description.",
   get_attachment:
-    "Metadata `{ id, filename, mimeType, sizeBytes, commentId, createdAt }`, plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.",
+    "Metadata `{ id, issueId, commentId, filename, mimeType, sizeBytes, url, createdAt }` (`commentId` is null for an attachment on the issue itself), plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.",
   list_projects:
     "`{ items, nextCursor? }`. Each project: `id`, `key`, `name`, `status`, `issueCounts` (per status), `deleted`.",
   get_project:
-    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.",
+    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` (as in `list_milestones` but without `project`) with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.",
   save_project:
     "`{ id, key, updatedAt }`. Read the project with `get_project`.",
   list_milestones:
@@ -40,13 +40,13 @@ export const RETURNS: Record<string, string> = {
     "`{ items }`. Each label: `id`, `name`, `color`, `project` (name, absent for global labels).",
   save_issue_label: "The saved label (as in `list_issue_labels`).",
   list_memories:
-    "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
+    "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `title`, `bodySnippet` (absent for an empty body), `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
   get_memory:
-    "A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.",
+    "Pass exactly one of `id` or `ids`. With `id`: a memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape, in first-seen order. Ids match case-insensitively and a repeated id comes back once; `notFound` lists the unknown or deleted ids as given.",
   save_memory:
     "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.",
   list_documents:
-    "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
+    "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
   get_document:
     "The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Offsets count UTF-16 code units, and a chunk never splits a surrogate pair, so following `nextOffset` keeps emoji whole. Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.",
   create_document:
@@ -54,9 +54,9 @@ export const RETURNS: Record<string, string> = {
   update_document:
     "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   restore:
-    "`{ type, id, batch, counts }`: everything deleted in the same action comes back.",
+    "`{ type, id, batch, counts }`: everything deleted in the same action comes back. `counts` has only the non-zero kinds, e.g. `{ issues: 1, comments: 2 }`.",
   delete:
-    "Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. A purge must follow a soft delete; a refused purge changes nothing.",
+    "Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. `counts` has only the non-zero kinds. A purge must follow a soft delete; a refused purge changes nothing.",
 };
 
 export const DOC_COMMAND = "pnpm docs:tools";
@@ -138,11 +138,11 @@ export function renderToolDocs(tools: Tool[], profiles: ProfileTools): string {
     "",
     `Traccia exposes ${tools.length} tools over MCP. Every tool call is attributed to the actor of the token that made it; the actor is never a tool argument. See [agent-setup.md](agent-setup.md) to connect and [agent-snippet.md](agent-snippet.md) for the workflow agents should follow.`,
     "",
-    "Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted.",
+    "Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted. An argument a tool does not take is refused and nothing changes; the message names the field to use for common mix-ups (`parent` for `parentId`, `state` for `status`, `issue` for `issueId`) or lists the tool's arguments.",
     "",
     "## Profiles",
     "",
-    "A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.",
+    "A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`. The server instructions sent on `initialize` mention only the tools the profile serves.",
     "",
     `- \`/mcp\` or \`/mcp?profile=full\`: all ${profiles.full.length} tools.`,
     `- \`/mcp?profile=worker\`: \`worker\` (${profiles.worker.length} tools), the read-only tools plus the everyday writes: ${inlineList(profiles.worker.filter((n) => !profiles.readonly.includes(n)))}. Not served: ${inlineList(profiles.full.filter((n) => !profiles.worker.includes(n)))}.`,

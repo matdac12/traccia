@@ -12,6 +12,7 @@ import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
 import { createCommentTx } from "../../service/comments.js";
 import {
+  type Issue,
   type IssueDetail,
   type IssueUpdateHook,
   resolveIssue,
@@ -26,6 +27,7 @@ import {
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
+import { strictObject } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
@@ -42,7 +44,7 @@ import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
 export const STATUS_HELP =
-  "Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok).";
+  "Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok).";
 const PRIORITY_HELP = "0/none, 1/urgent, 2/high, 3/medium, 4/low.";
 
 const status = z.string();
@@ -63,6 +65,9 @@ export const INCLUDES = [
 /** The refusal for `descriptionEdits` on a create (save_issue or a batch item). */
 export const DESCRIPTION_EDITS_ON_CREATE =
   "descriptionEdits only applies when updating (save_issue with 'id'); pass 'description' to create.";
+
+/** `list_issues` page size when the agent gives none (REST keeps 50). */
+export const LIST_ISSUES_LIMIT = 25;
 
 /** Most issues one `get_issue` call reads with `ids`. */
 export const MAX_BATCH_GET = 20;
@@ -220,13 +225,17 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
+        limit: mcpPaginationShape.limit.describe(
+          `Default ${LIST_ISSUES_LIMIT}.`,
+        ),
       },
     },
     (args) =>
       runLogged(ctx, "list_issues", () => {
-        const { query, parentId, updatedAfter, ...rest } = args;
+        const { query, parentId, updatedAfter, limit, ...rest } = args;
         const page = services.issues.list({
           ...rest,
+          limit: limit ?? LIST_ISSUES_LIMIT,
           q: query,
           parent: parentId,
           updatedAfter: updatedAfter
@@ -277,7 +286,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           "relations",
         ];
         const issue = services.issues.get(id as string, sections);
-        const refs = loadRefs(db, [issue, ...issue.children]);
+        const refs = loadRefs(db, [issue]);
         return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
   );
@@ -287,7 +296,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     {
       annotations: CREATE_OR_UPDATE,
       description:
-        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
+        "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (list_issue_labels). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
       inputSchema: {
         id: z.string().optional(),
         title: z.string().optional(),
@@ -297,7 +306,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Markdown; replaces the whole text."),
         descriptionEdits: z
-          .array(z.object({ oldText: z.string().min(1), newText: z.string() }))
+          .array(
+            strictObject({ oldText: z.string().min(1), newText: z.string() }),
+          )
           .min(1)
           .max(20)
           .optional()
@@ -409,10 +420,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       seenIds.add(issue.id);
       found.push(issue);
     }
-    const refs = loadRefs(
-      db,
-      found.flatMap((issue) => [issue, ...issue.children]),
-    );
+    const refs = loadRefs(db, found);
     return {
       items: found.map((issue) =>
         presentIssueDetail(db, issue, include, refs, page),
@@ -574,6 +582,19 @@ export function relationItem(r: {
   return { identifier: r.identifier, title: r.title, status: r.status };
 }
 
+/** A sub-issue in `get_issue`: enough to pick one; get_issue it for the rest. */
+function childItem(c: Issue) {
+  return compactObject({
+    identifier: c.identifier,
+    title: c.title,
+    status: c.status,
+    priority: c.priority || undefined,
+  });
+}
+
+const nonEmpty = <T extends Record<string, unknown>>(obj: T) =>
+  Object.keys(obj).length ? obj : undefined;
+
 /** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
 export type CommentsPage = { limit?: number; cursor?: string };
 
@@ -613,8 +634,9 @@ function pageComments<T extends { id: string; createdAt: string }>(
 
 /**
  * The `get_issue` item: the compact issue with the full description, plus
- * the requested `include` sections. `refs` must cover the issue and its
- * children (the `ids` form loads them once for the whole batch). Comments are
+ * the requested `include` sections, empty ones (and empty relation lists)
+ * omitted. `refs` must cover the issue (the `ids` form loads them once for
+ * the whole batch). Comments are
  * one page (`commentsPage`, default the 3 newest) plus the total and a
  * cursor to older ones; REST and the dashboard still get every comment.
  */
@@ -653,14 +675,16 @@ export function presentIssueDetail(
       ? issue.attachments.map(presentAttachment)
       : undefined,
     children: include.includes("children")
-      ? issue.children.map((c) => compactIssue(c, refs))
+      ? issue.children.map(childItem)
       : undefined,
     relations: include.includes("relations")
-      ? {
-          blockedBy: issue.relations.blockedBy.map(relationItem),
-          blocks: issue.relations.blocks.map(relationItem),
-          related: issue.relations.related.map(relationItem),
-        }
+      ? nonEmpty(
+          compactObject({
+            blockedBy: issue.relations.blockedBy.map(relationItem),
+            blocks: issue.relations.blocks.map(relationItem),
+            related: issue.relations.related.map(relationItem),
+          }),
+        )
       : undefined,
     activity: include.includes("activity")
       ? issue.activity.map((a) => ({

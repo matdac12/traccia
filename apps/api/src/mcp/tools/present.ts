@@ -27,14 +27,19 @@ export function compactObject<T extends Record<string, unknown>>(
   );
 }
 
-const SNIPPET_CHARS = 160;
+const SNIPPET_CHARS = 100;
 
-/** First line-collapsed chunk of a description, for list views. */
+/**
+ * First line-collapsed chunk of a description, for list views. The cut never
+ * splits a surrogate pair (an emoji straddling it is left out whole).
+ */
 export function descriptionSnippet(description: string): string {
   const flat = description.replace(/\s+/g, " ").trim();
-  return flat.length > SNIPPET_CHARS
-    ? `${flat.slice(0, SNIPPET_CHARS).trimEnd()}…`
-    : flat;
+  if (flat.length <= SNIPPET_CHARS) return flat;
+  const last = flat.charCodeAt(SNIPPET_CHARS - 1);
+  const cut =
+    last >= 0xd800 && last <= 0xdbff ? SNIPPET_CHARS - 1 : SNIPPET_CHARS;
+  return `${flat.slice(0, cut).trimEnd()}…`;
 }
 
 /** Human-readable references for a batch of issues, loaded with a handful of queries. */
@@ -107,7 +112,8 @@ export function compactIssue(
     identifier: issue.identifier,
     title: issue.title,
     status: issue.status,
-    priority: issue.priority,
+    // 0 is "no priority": omitted like any empty field.
+    priority: issue.priority || undefined,
     assignee: issue.assignee,
     labels: refs.labelNames.get(issue.id),
     project: refs.projectKeys.get(issue.projectId),
@@ -169,7 +175,8 @@ export function presentComment(c: Comment, commentAttachments: Attachment[]) {
     actor: c.actor,
     parentId: c.parentId,
     createdAt: c.createdAt,
-    updatedAt: c.updatedAt,
+    // Present only once the comment was edited.
+    updatedAt: c.updatedAt === c.createdAt ? undefined : c.updatedAt,
     attachments: commentAttachments.map(presentAttachment),
     deleted: c.deletedAt ? true : undefined,
   });

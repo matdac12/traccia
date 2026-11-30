@@ -85,12 +85,11 @@ export function registerDocumentTools(
   });
   const urlFor = (id: string) =>
     `${config.baseUrl.replace(/\/+$/, "")}/files/doc/${id}`;
-  /** `project` is the project key; `projectId` stays for older clients. */
+  /** `project` is the project key. */
   const present = (d: Document, project = projects.get(d.projectId).key) =>
     compactObject({
       id: d.id,
       project,
-      projectId: d.projectId,
       filename: d.filename,
       mimeType: d.mimeType,
       sizeBytes: d.sizeBytes,

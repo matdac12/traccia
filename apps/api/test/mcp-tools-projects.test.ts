@@ -72,7 +72,7 @@ describe("project tools", () => {
     ]);
     const bare = await call(agent, "get_project", {
       project: "Alpha",
-      includeMilestones: false,
+      include: ["memories", "documents"],
     });
     expect(bare.data.milestones).toBeUndefined();
   });
@@ -289,7 +289,7 @@ describe("get_project briefing", () => {
     ]);
   });
 
-  it("include picks sections and wins over includeMilestones", async () => {
+  it("include picks sections", async () => {
     const { agent, memory, document } = await briefingSetup();
     memory("A memory");
     await document("a.md");
@@ -305,7 +305,6 @@ describe("get_project briefing", () => {
     const onlyMemories = await call(agent, "get_project", {
       project: "Alpha",
       include: ["memories"],
-      includeMilestones: true,
     });
     expect(onlyMemories.data.milestones).toBeUndefined();
     expect(onlyMemories.data.memories).toHaveLength(1);
@@ -320,17 +319,15 @@ describe("get_project briefing", () => {
     expect(none.data.documents).toBeUndefined();
   });
 
-  it("includeMilestones false without include drops only milestones", async () => {
-    const { agent, memory, document } = await briefingSetup();
-    memory("A memory");
-    await document("a.md");
+  it("refuses the removed includeMilestones (use include)", async () => {
+    const { agent } = await briefingSetup();
     const got = await call(agent, "get_project", {
       project: "Alpha",
       includeMilestones: false,
     });
-    expect(got.data.milestones).toBeUndefined();
-    expect(got.data.memories).toHaveLength(1);
-    expect(got.data.documents).toHaveLength(1);
+    expect(got.isError).toBe(true);
+    expect(got.text).toContain("'includeMilestones'");
+    expect(got.text).toContain("include");
   });
 
   it("omits memories and documents when the project has none", async () => {
@@ -434,7 +431,6 @@ describe("get_project briefing", () => {
     );
     expect(byName.Finished).toEqual({
       id: finished.id,
-      project: "Alpha",
       name: "Finished",
       progress: { done: 1, total: 1 },
     });

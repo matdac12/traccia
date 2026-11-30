@@ -4,11 +4,11 @@
 
 Traccia exposes 23 tools over MCP. Every tool call is attributed to the actor of the token that made it; the actor is never a tool argument. See [agent-setup.md](agent-setup.md) to connect and [agent-snippet.md](agent-snippet.md) for the workflow agents should follow.
 
-Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted.
+Failures come back as an `isError` result with a message you can act on. Successful results are compact JSON (text content plus identical `structuredContent`); null, empty and empty-array fields are omitted. An argument a tool does not take is refused and nothing changes; the message names the field to use for common mix-ups (`parent` for `parentId`, `state` for `status`, `issue` for `issueId`) or lists the tool's arguments.
 
 ## Profiles
 
-A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`.
+A profile in the MCP URL narrows the tool list, so an agent pays for fewer tool definitions in its context. Tools outside the profile are unknown to that connection, and calling one fails like any unknown tool. An unknown profile is refused with `400 validation_error`. The server instructions sent on `initialize` mention only the tools the profile serves.
 
 - `/mcp` or `/mcp?profile=full`: all 23 tools.
 - `/mcp?profile=worker`: `worker` (18 tools), the read-only tools plus the everyday writes: `save_issue`, `batch_create_issues`, `save_comment`, `create_attachment`, `save_memory`, `create_document`, `update_document`. Not served: `save_project`, `save_milestone`, `save_issue_label`, `restore`, `delete`.
@@ -50,7 +50,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | --- | --- | --- | --- |
 | `query` | string | no | Full-text search (titles, descriptions, comments). |
 | `project` | string | no | Project key, name or id. |
-| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). "open" = all four unresolved. |
+| `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). "open" = all four unresolved. |
 | `assignee` | `agent` \| `you` \| `none` | no |  |
 | `label` | string \| string[] | no | Label name(s); all required. |
 | `milestone` | string | no | Milestone name or id. |
@@ -62,10 +62,10 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
 | `order` | `asc` \| `desc` | no | Default desc. |
 | `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
-| `limit` | integer | no |  |
+| `limit` | integer | no | Default 25. |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker.
+**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0).
 
 **Profiles:** full, worker, readonly
 
@@ -81,13 +81,13 @@ Get one issue (id) with its full markdown description, or up to 20 (ids) as { it
 | `commentsLimit` | integer | no | Default 3. |
 | `commentsCursor` | string | no | Previous commentsNextCursor: the page before it. |
 
-**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections: `comments`, `attachments`, `children`, `relations` (`{ blockedBy, blocks, related }`, each `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt`, `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.
+**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.
 
 **Profiles:** full, worker, readonly
 
 ## save_issue
 
-Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
+Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (list_issue_labels). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `project` | string | no | Project key, name or id. |
 | `description` | string | no | Markdown; replaces the whole text. |
 | `descriptionEdits` | object[] | no | Update only, not with description: exact replacements applied in order; each oldText must match once. |
-| `status` | string | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). Default: Backlog. |
+| `status` | string | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). Default: Backlog. |
 | `priority` | integer \| string | no | 0/none, 1/urgent, 2/high, 3/medium, 4/low. |
 | `estimate` | integer \| null | no |  |
 | `assignee` | `agent` \| `you` \| null | no | null unassigns. |
@@ -174,7 +174,7 @@ Get an attachment's metadata; images under 2 MB are also returned inline unless 
 | `id` | string | yes | Attachment id. |
 | `includeContent` | boolean | no |  |
 
-**Returns:** Metadata `{ id, filename, mimeType, sizeBytes, commentId, createdAt }`, plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.
+**Returns:** Metadata `{ id, issueId, commentId, filename, mimeType, sizeBytes, url, createdAt }` (`commentId` is null for an attachment on the issue itself), plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.
 
 **Profiles:** full, worker, readonly
 
@@ -192,19 +192,20 @@ List a project's memories (titled markdown notes), most recently updated first. 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.
+**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `project` (key), `title`, `bodySnippet` (absent for an empty body), `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.
 
 **Profiles:** full, worker, readonly
 
 ## get_memory
 
-Get a memory with its full markdown body.
+Get a memory (id) with its full markdown body, or up to 20 (ids) as { items, notFound }.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | string | yes | Memory id. |
+| `id` | string | no | Memory id. |
+| `ids` | string[] | no | Several ids; unknown or deleted ones go to notFound. |
 
-**Returns:** A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.
+**Returns:** Pass exactly one of `id` or `ids`. With `id`: a memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape, in first-seen order. Ids match case-insensitively and a repeated id comes back once; `notFound` lists the unknown or deleted ids as given.
 
 **Profiles:** full, worker, readonly
 
@@ -238,7 +239,7 @@ List a project's documents (files), most recently updated first. Metadata only; 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.
+**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.
 
 **Profiles:** full, worker, readonly
 
@@ -315,9 +316,8 @@ Project briefing in one call: description, milestones (progress; rules only for 
 | --- | --- | --- | --- |
 | `project` | string | yes | Project key, name or id. |
 | `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
-| `includeMilestones` | boolean | no | Default true; ignored when include is given. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` (as in `list_milestones` but without `project`) with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.
 
 **Profiles:** full, worker, readonly
 
@@ -406,7 +406,7 @@ Undo a soft delete: restores the item and everything deleted with it in the same
 | `type` | `issue` \| `comment` \| `project` \| `milestone` \| `attachment` \| `memory` \| `document` | yes |  |
 | `id` | string | yes | Identifier for issues; id for others. |
 
-**Returns:** `{ type, id, batch, counts }`: everything deleted in the same action comes back.
+**Returns:** `{ type, id, batch, counts }`: everything deleted in the same action comes back. `counts` has only the non-zero kinds, e.g. `{ issues: 1, comments: 2 }`.
 
 **Profiles:** full
 
@@ -420,6 +420,6 @@ Soft-delete an item and what hangs off it (an issue takes its sub-issues, commen
 | `id` | string | yes | Identifier for issues; key, name or id for projects. |
 | `purge` | boolean | no |  |
 
-**Returns:** Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. A purge must follow a soft delete; a refused purge changes nothing.
+**Returns:** Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. `counts` has only the non-zero kinds. A purge must follow a soft delete; a refused purge changes nothing.
 
 **Profiles:** full

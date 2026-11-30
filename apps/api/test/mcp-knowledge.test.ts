@@ -147,7 +147,7 @@ describe("memory tools", () => {
     });
     const oldRead = await call(agent, "get_memory", { id: old.data.id });
     expect(oldRead.data.project).toBe(key);
-    expect(oldRead.data.projectId).toBeTruthy();
+    expect(oldRead.data).not.toHaveProperty("projectId");
     expect(oldRead.data).not.toHaveProperty("supersededBy");
     const fresh = await call(agent, "save_memory", {
       project: "Alpha",

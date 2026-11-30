@@ -1,23 +1,23 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { mcpPaginationShape } from "@traccia/shared";
+import { mcpPaginationShape, ServiceError } from "@traccia/shared";
 import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
+import { MAX_BATCH_GET } from "./issues.js";
 import { ack, compactObject, descriptionSnippet } from "./present.js";
 import { mcpServices } from "./services.js";
 
 const projectRef = z.string().min(1).describe("Project key, name or id.");
 
 /**
- * Full memory for `get_memory`/`save_memory`; list views use the snippet form.
- * `project` is the project key; `projectId` stays for older clients.
+ * Full memory for `get_memory`; list views use the snippet form. `project`
+ * is the project key.
  */
 const presentMemory = (m: Memory, project: string) =>
   compactObject({
     id: m.id,
     project,
-    projectId: m.projectId,
     title: m.title,
     body: m.body,
     tags: m.tags,
@@ -57,11 +57,13 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
       });
       const key = projects.get(project).key;
       return {
-        items: page.items.map((m) => ({
-          ...presentMemory(m, key),
-          body: undefined,
-          bodySnippet: descriptionSnippet(m.body),
-        })),
+        items: page.items.map((m) => {
+          const { body: _full, ...item } = presentMemory(m, key);
+          return compactObject({
+            ...item,
+            bodySnippet: descriptionSnippet(m.body),
+          });
+        }),
         nextCursor: page.nextCursor,
       };
     },
@@ -71,11 +73,65 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     server,
     ctx,
     "get_memory",
-    "Get a memory with its full markdown body.",
+    `Get a memory (id) with its full markdown body, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }.`,
     READ_ONLY,
-    { id: z.string().min(1).describe("Memory id.") },
-    ({ id }) => present(memories.get(id)),
+    {
+      id: z.string().min(1).optional().describe("Memory id."),
+      ids: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(MAX_BATCH_GET)
+        .optional()
+        .describe("Several ids; unknown or deleted ones go to notFound."),
+    },
+    ({ id, ids }) => {
+      if ((id === undefined) === (ids === undefined)) {
+        throw new ServiceError(
+          "validation_error",
+          `Pass exactly one of 'id' or 'ids': id reads one memory, ids up to ${MAX_BATCH_GET}.`,
+        );
+      }
+      if (id !== undefined) {
+        // Not found either way: the original id's error.
+        return present(findAnyCase(id) ?? memories.get(id));
+      }
+      return readMemories(ids ?? []);
+    },
   );
+
+  /** The memory, or undefined if `ref` names no live memory. */
+  function find(ref: string): Memory | undefined {
+    try {
+      return memories.get(ref);
+    } catch (err) {
+      if (err instanceof ServiceError && err.code === "not_found") {
+        return undefined;
+      }
+      throw err;
+    }
+  }
+
+  /** Ids are upper-case ULIDs: a lower-case one is retried upper-cased. */
+  function findAnyCase(ref: string): Memory | undefined {
+    const upper = ref.toUpperCase();
+    return find(ref) ?? (upper === ref ? undefined : find(upper));
+  }
+
+  /** The `ids` form: found memories in first-seen order, each once. */
+  function readMemories(ids: string[]) {
+    const seen = new Set<string>();
+    const items: Record<string, unknown>[] = [];
+    const notFound: string[] = [];
+    for (const ref of ids) {
+      const key = ref.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const memory = findAnyCase(ref);
+      if (memory) items.push(present(memory));
+      else notFound.push(ref);
+    }
+    return { items, ...compactObject({ notFound }) };
+  }
 
   defineTool(
     server,

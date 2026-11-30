@@ -21,6 +21,11 @@ import { mcpServices } from "./services.js";
 /** Memories and documents per get_project section: the briefing stays compact. */
 const BRIEFING_LIMIT = 50;
 
+// `includeMilestones` was deprecated in favour of `include`; MCP no longer
+// takes it (strict input refuses it).
+const { includeMilestones: _deprecated, ...getProjectShape } =
+  getProjectToolShape;
+
 const projectView = (
   p: Project,
   issueCounts: Record<string, number> | undefined,
@@ -75,15 +80,12 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     "get_project",
     "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.",
     READ_ONLY,
-    getProjectToolShape,
+    getProjectShape,
     (args) => {
       const p = resolveProjectRef(projects, args.project);
       const view = projectView(p, stats.issueCountsByProject([p.id]).get(p.id));
       const include = new Set(
-        args.include ??
-          (args.includeMilestones === false
-            ? ["memories", "documents"]
-            : ["milestones", "memories", "documents"]),
+        args.include ?? ["milestones", "memories", "documents"],
       );
       return compactObject({
         ...view,
@@ -91,12 +93,13 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
         // Rules only where work remains: a finished milestone is history,
-        // and list_milestones still returns its rules.
+        // and list_milestones still returns its rules. No project map: each
+        // milestone belongs to the project being briefed, so none is named.
         milestones: include.has("milestones")
           ? milestoneView(
               stats,
               milestones.list(p.id),
-              { [p.id]: p },
+              {},
               { withDescription: "unfinished" },
             )
           : undefined,

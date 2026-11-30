@@ -48,3 +48,10 @@ it("names the profiles that serve each tool", async () => {
   expect(section("save_issue")).toContain("**Profiles:** full, worker\n");
   expect(section("delete")).toContain("**Profiles:** full\n");
 });
+
+it("says unknown arguments are refused", async () => {
+  const doc = await generateToolDocs();
+  expect(doc).toContain(
+    "An argument a tool does not take is refused and nothing changes",
+  );
+});

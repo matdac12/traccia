@@ -1,8 +1,9 @@
 import type { Actor } from "@traccia/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { AppContainer } from "../rest/env.js";
+import { strictInput, trimInputSchema } from "./schema.js";
 import {
   type AttachmentToolDeps,
   registerAttachmentTools,
@@ -23,24 +24,49 @@ export type McpContext = {
   container: AppContainer;
   actor: Actor;
   tokenName: string;
+  /** Set by `createMcpServer`; error hints name only tools it serves. */
+  profile?: McpProfile;
 };
 
 /**
  * Returned on `initialize`. At most 1,500 characters; the first 512 stand on
  * their own (clients may cut there) and carry the highest-signal guidance.
- * Names the token's actor, which is what `whoami` used to report.
+ * Names the token's actor, which is what `whoami` used to report. A profile
+ * hears only about the tools it serves: `worker` has no delete or restore,
+ * `readonly` no writes at all (and no actor line).
  */
-export const mcpServerInstructions = (actor: Actor) =>
-  [
-    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many with get_issue ids. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
+export function mcpServerInstructions(
+  actor: Actor,
+  profile: McpProfile = "full",
+): string {
+  const writes = profile !== "readonly";
+  const deletes = profile === "full";
+  const head = [
+    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true.',
+    writes &&
+      "save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys).",
+    "Read many with get_issue ids.",
+    writes &&
+      "Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues.",
+    deletes && "Deletes are soft (restore undoes them).",
+  ];
+  return [
+    head.filter(Boolean).join(" "),
     "",
     "More:",
     "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text and the 3 newest comments (commentsCursor pages back). Page with nextCursor.",
-    "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
-    "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
-    "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
-    `- Writes are attributed to: ${actor}.`,
-  ].join("\n");
+    writes &&
+      "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
+    writes
+      ? "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment."
+      : "- Durable project knowledge: list_memories, get_memory. Files: list_documents, get_document.",
+    deletes &&
+      "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
+    writes && `- Writes are attributed to: ${actor}.`,
+  ]
+    .filter((line) => line !== false)
+    .join("\n");
+}
 
 /** The instructions an `agent` token gets (the common case). */
 export const MCP_SERVER_INSTRUCTIONS = mcpServerInstructions("agent");
@@ -71,13 +97,14 @@ export function isMcpProfile(value: string): value is McpProfile {
  * the SDK, so calling it fails like any unknown tool.
  */
 export function createMcpServer(
-  ctx: McpContext,
+  caller: McpContext,
   deps: { attachments: AttachmentToolDeps },
   profile: McpProfile = "full",
 ): McpServer {
+  const ctx: McpContext = { ...caller, profile };
   const server = new McpServer(
     { name: "traccia", version: pkg.version },
-    { instructions: mcpServerInstructions(ctx.actor) },
+    { instructions: mcpServerInstructions(ctx.actor, profile) },
   );
 
   registerIssueTools(server, ctx);
@@ -92,16 +119,46 @@ export function createMcpServer(
   registerRestoreTool(server, ctx);
   registerDeleteTool(server, ctx, deps.attachments);
 
+  applyProfile(server, profile);
+  return server;
+}
+
+/**
+ * Narrows the registered tools to `profile`, makes their inputs strict and
+ * trims `tools/list`. Both reach SDK internals; if an upgrade moves them it
+ * throws, so a server never serves every tool or lenient input silently.
+ */
+export function applyProfile(server: McpServer, profile: McpProfile): void {
   const tools = registeredTools(server);
+  const handlers = (
+    server.server as unknown as {
+      _requestHandlers?: Map<string, (...args: never[]) => Promise<unknown>>;
+    }
+  )?._requestHandlers;
+  const list = handlers?.get("tools/list");
+  if (!handlers || !list) {
+    throw new Error(
+      "MCP SDK tools/list handler not found (SDK internals changed?)",
+    );
+  }
   for (const [name, tool] of Object.entries(tools)) {
-    if (!inProfile(profile, name, tool.annotations)) delete tools[name];
+    if (!inProfile(profile, name, tool.annotations)) {
+      delete tools[name];
+      continue;
+    }
     // The SDK stamps `execution: { taskSupport: "forbidden" }` on every tool,
     // which is what an absent `execution` already means; it costs ~40 bytes
     // per tool in every `tools/list` (TRC-123).
-    else delete tool.execution;
+    delete tool.execution;
+    tool.inputSchema = strictInput(tool.inputSchema);
   }
-
-  return server;
+  // `tools/list` is paid in every agent's context: drop what carries no
+  // information for an agent (see `trimInputSchema`).
+  handlers.set("tools/list", async (...args) => {
+    const result = (await list(...args)) as { tools: Tool[] };
+    for (const tool of result.tools) trimInputSchema(tool.inputSchema);
+    return result;
+  });
 }
 
 function inProfile(
@@ -115,18 +172,26 @@ function inProfile(
 
 /**
  * The SDK's registry of tools, keyed by name; `tools/list` and `tools/call`
- * both read it. There is no public accessor, so the tool-list and profile
- * tests fail if an SDK upgrade moves it.
+ * both read it. There is no public accessor: a missing or empty registry
+ * (after every tool was registered) throws.
  */
 function registeredTools(server: McpServer) {
-  return (
-    (
-      server as unknown as {
-        _registeredTools?: Record<
-          string,
-          { execution?: unknown; annotations?: ToolAnnotations }
-        >;
-      }
-    )._registeredTools ?? {}
-  );
+  const tools = (
+    server as unknown as {
+      _registeredTools?: Record<
+        string,
+        {
+          execution?: unknown;
+          annotations?: ToolAnnotations;
+          inputSchema?: unknown;
+        }
+      >;
+    }
+  )._registeredTools;
+  if (!tools || Object.keys(tools).length === 0) {
+    throw new Error(
+      "MCP SDK tool registry not found or empty (SDK internals changed?)",
+    );
+  }
+  return tools;
 }
