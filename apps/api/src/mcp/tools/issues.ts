@@ -65,6 +65,9 @@ export const INCLUDES = [
 export const DESCRIPTION_EDITS_ON_CREATE =
   "descriptionEdits only applies when updating (save_issue with 'id'); pass 'description' to create.";
 
+/** `list_issues` page size when the agent gives none (REST keeps 50). */
+export const LIST_ISSUES_LIMIT = 25;
+
 /** Most issues one `get_issue` call reads with `ids`. */
 export const MAX_BATCH_GET = 20;
 
@@ -221,13 +224,17 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
+        limit: mcpPaginationShape.limit.describe(
+          `Default ${LIST_ISSUES_LIMIT}.`,
+        ),
       },
     },
     (args) =>
       runLogged(ctx, "list_issues", () => {
-        const { query, parentId, updatedAfter, ...rest } = args;
+        const { query, parentId, updatedAfter, limit, ...rest } = args;
         const page = services.issues.list({
           ...rest,
+          limit: limit ?? LIST_ISSUES_LIMIT,
           q: query,
           parent: parentId,
           updatedAfter: updatedAfter

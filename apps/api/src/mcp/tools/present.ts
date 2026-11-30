@@ -27,7 +27,7 @@ export function compactObject<T extends Record<string, unknown>>(
   );
 }
 
-const SNIPPET_CHARS = 160;
+const SNIPPET_CHARS = 100;
 
 /** First line-collapsed chunk of a description, for list views. */
 export function descriptionSnippet(description: string): string {

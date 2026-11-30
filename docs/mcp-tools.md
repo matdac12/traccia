@@ -62,7 +62,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
 | `order` | `asc` \| `desc` | no | Default desc. |
 | `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
-| `limit` | integer | no |  |
+| `limit` | integer | no | Default 25. |
 | `cursor` | string | no | Previous nextCursor. |
 
 **Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0).

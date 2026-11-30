@@ -602,6 +602,7 @@
           "type": "boolean"
         },
         "limit": {
+          "description": "Default 25.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250

@@ -434,7 +434,7 @@ describe("MCP issue tools", () => {
     expect((await call("list_issues")).data.items).toHaveLength(1);
   });
 
-  it("keeps 50 long-description issues compact", async () => {
+  it("keeps long-description issues compact, 25 per default page", async () => {
     const { connect } = await start();
     const call = await connect("agent");
     const long = "lorem ipsum ".repeat(1000);
@@ -446,14 +446,18 @@ describe("MCP issue tools", () => {
         labels: ["bug"],
       });
     }
+    // MCP pages 25 by default (REST stays at 50); snippets are 100 chars.
     const list = await call("list_issues");
-    expect(list.data.items).toHaveLength(50);
+    expect(list.data.items).toHaveLength(25);
+    expect(list.data.nextCursor).toBeDefined();
     for (const item of list.data.items) {
-      expect(JSON.stringify(item).length).toBeLessThan(500);
+      expect(JSON.stringify(item).length).toBeLessThan(400);
       expect(item.description).toBeUndefined();
-      expect(item.descriptionSnippet.length).toBeLessThanOrEqual(161);
+      expect(item.descriptionSnippet.length).toBeLessThanOrEqual(101);
     }
-    expect(list.text.length).toBeLessThan(50 * 500);
+    expect(list.text.length).toBeLessThan(25 * 400);
+    const all = await call("list_issues", { limit: 50 });
+    expect(all.data.items).toHaveLength(50);
   });
 
   it("returns children, activity and trims includes in get_issue", async () => {
