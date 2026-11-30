@@ -332,13 +332,22 @@
   },
   {
     "name": "get_issue",
-    "description": "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
+    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string",
-          "description": "Issue identifier (ABC-123)."
+          "description": "Issue identifier (ABC-123).",
+          "type": "string"
+        },
+        "ids": {
+          "description": "Several identifiers or ids; unknown ones go to notFound.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "include": {
           "type": "array",
@@ -364,50 +373,6 @@
           "type": "string"
         }
       },
-      "required": [
-        "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "get_issues",
-    "description": "Get up to 20 issues in one call, each shaped like get_issue. `include` defaults to children, relations (add 'comments' etc. explicitly). Unknown or deleted ids go to notFound.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "ids": {
-          "minItems": 1,
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Issue identifiers (ABC-123) or ids."
-        },
-        "include": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "comments",
-              "attachments",
-              "activity",
-              "children",
-              "relations"
-            ]
-          }
-        }
-      },
-      "required": [
-        "ids"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": {

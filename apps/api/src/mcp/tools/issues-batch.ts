@@ -2,11 +2,7 @@ import { type Actor, ServiceError } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { createCommentTx } from "../../service/comments.js";
-import {
-  type Issue,
-  type IssueDetail,
-  resolveIssue,
-} from "../../service/issues.js";
+import { type Issue, resolveIssue } from "../../service/issues.js";
 import { assertLabelNames, attachLabels } from "../../service/labels.js";
 import { resolveProject } from "../../service/projects.js";
 import {
@@ -16,10 +12,8 @@ import {
 } from "../../service/relations.js";
 import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
-import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
+import { CREATE_OR_UPDATE } from "./helpers.js";
 import {
-  INCLUDES,
-  presentIssueDetail,
   priority,
   relationItem,
   resolveMilestoneRef,
@@ -30,7 +24,6 @@ import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
 
 export const MAX_BATCH_CREATE = 25;
-export const MAX_BATCH_GET = 20;
 
 /** Per item, for each of labels, blockedBy, blocks and related. */
 export const MAX_ITEM_REFS = 50;
@@ -267,66 +260,6 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
               commentId: commentIds[i],
             });
           }),
-        });
-      }),
-  );
-
-  server.registerTool(
-    "get_issues",
-    {
-      annotations: READ_ONLY,
-      description: `Get up to ${MAX_BATCH_GET} issues in one call, each shaped like get_issue. \`include\` defaults to children, relations (add 'comments' etc. explicitly). Unknown or deleted ids go to notFound.`,
-      inputSchema: {
-        ids: z
-          .array(z.string())
-          .min(1)
-          .max(MAX_BATCH_GET)
-          .describe("Issue identifiers (ABC-123) or ids."),
-        include: z.array(z.enum(INCLUDES)).optional(),
-      },
-    },
-    ({ ids, include = ["relations", "children"] }) =>
-      runLogged(ctx, "get_issues", () => {
-        /** The issue, or undefined if `ref` names no live issue. */
-        const find = (ref: string): IssueDetail | undefined => {
-          try {
-            return services.issues.get(ref, include);
-          } catch (err) {
-            if (err instanceof ServiceError && err.code === "not_found") {
-              return undefined;
-            }
-            throw err;
-          }
-        };
-        const seenKeys = new Set<string>();
-        const seenIds = new Set<string>();
-        const found: IssueDetail[] = [];
-        const notFound: string[] = [];
-        for (const ref of ids) {
-          // Case-insensitive: identifiers are, and stored ULIDs are upper
-          // case, so a lower-case ULID is retried upper-cased.
-          const key = ref.toUpperCase();
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-          const issue = find(ref) ?? (key === ref ? undefined : find(key));
-          if (!issue) {
-            notFound.push(ref);
-            continue;
-          }
-          // An identifier and the ULID of the same issue count once.
-          if (seenIds.has(issue.id)) continue;
-          seenIds.add(issue.id);
-          found.push(issue);
-        }
-        const refs = loadRefs(
-          db,
-          found.flatMap((issue) => [issue, ...issue.children]),
-        );
-        return toolResult({
-          items: found.map((issue) =>
-            presentIssueDetail(db, issue, include, refs),
-          ),
-          ...compactObject({ notFound }),
         });
       }),
   );

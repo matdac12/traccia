@@ -29,7 +29,6 @@ const DELETE = { ...CREATE, destructiveHint: true };
 const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   list_issues: READ,
   get_issue: READ,
-  get_issues: READ,
   get_attachment: READ,
   list_memories: READ,
   get_memory: READ,
@@ -54,7 +53,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
 };
 
 /**
- * Spec §2.3 `readonly`: the 12 tools with `readOnlyHint: true`. The server
+ * Spec §2.3 `readonly`: the 11 tools with `readOnlyHint: true`. The server
  * admits every such tool on its own; spelling the list out makes a new read
  * tool fail these tests until it is added here on purpose.
  */
@@ -62,7 +61,6 @@ const READONLY_TOOLS = [
   "get_attachment",
   "get_document",
   "get_issue",
-  "get_issues",
   "get_memory",
   "get_project",
   "list_documents",
@@ -73,7 +71,7 @@ const READONLY_TOOLS = [
   "list_projects",
 ];
 
-/** Spec §2.3 `worker`: the 12 readonly tools plus the 7 everyday writes. */
+/** Spec §2.3 `worker`: the 11 readonly tools plus the 7 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "batch_create_issues",
@@ -141,8 +139,9 @@ describe("MCP server instructions", () => {
     expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);
   });
 
-  it("no longer points at whoami", () => {
+  it("no longer points at whoami or get_issues", () => {
     expect(mcpServerInstructions("agent")).not.toContain("whoami");
+    expect(mcpServerInstructions("agent")).not.toContain("get_issues");
   });
 
   it("points partial description changes at descriptionEdits", () => {
@@ -165,7 +164,7 @@ describe("MCP server instructions", () => {
       "addLabels",
       "addBlockedBy",
       "batch_create_issues",
-      "get_issues",
+      "get_issue ids",
       "list_issue_labels",
       "expectedUpdatedAt",
       "restore",
@@ -191,7 +190,7 @@ describe("MCP profiles", () => {
   it("serves only read-only tools for profile=readonly", async () => {
     const names = await toolNames(await connect("?profile=readonly"));
     expect([...names].sort()).toEqual(READONLY_TOOLS);
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(11);
   });
 
   it("serves exactly the tools annotated read-only for profile=readonly", () => {
@@ -204,7 +203,7 @@ describe("MCP profiles", () => {
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
-    expect(names).toHaveLength(19);
+    expect(names).toHaveLength(18);
   });
 
   it("keeps the full registration order within a profile", async () => {

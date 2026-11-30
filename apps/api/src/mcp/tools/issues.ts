@@ -60,6 +60,9 @@ export const INCLUDES = [
   "relations",
 ] as const;
 
+/** Most issues one `get_issue` call reads with `ids`. */
+export const MAX_BATCH_GET = 20;
+
 /** Comments `get_issue` returns when the caller does not ask for more. */
 export const DEFAULT_COMMENTS = 3;
 export const MAX_COMMENTS = 50;
@@ -237,29 +240,41 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     "get_issue",
     {
       annotations: READ_ONLY,
-      description:
-        "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
+      description: `Get one issue (id) with its full markdown description, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }. \`include\` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.`,
       inputSchema: {
-        id: z.string().describe("Issue identifier (ABC-123)."),
+        id: z.string().optional().describe("Issue identifier (ABC-123)."),
+        ids: z
+          .array(z.string())
+          .min(1)
+          .max(MAX_BATCH_GET)
+          .optional()
+          .describe("Several identifiers or ids; unknown ones go to notFound."),
         include: z.array(z.enum(INCLUDES)).optional(),
         ...commentsPageShape,
       },
     },
-    ({
-      id,
-      include = ["comments", "attachments", "children", "relations"],
-      commentsLimit,
-      commentsCursor,
-    }) =>
+    ({ id, ids, include, commentsLimit, commentsCursor }) =>
       runLogged(ctx, "get_issue", () => {
-        const issue = services.issues.get(id, include);
+        if ((id === undefined) === (ids === undefined)) {
+          return toolError(
+            "Pass exactly one of 'id' or 'ids': id reads one issue, ids up to 20.",
+          );
+        }
+        const page = { limit: commentsLimit, cursor: commentsCursor };
+        if (ids) {
+          return toolResult(
+            readIssues(ids, include ?? ["relations", "children"], page),
+          );
+        }
+        const sections = include ?? [
+          "comments",
+          "attachments",
+          "children",
+          "relations",
+        ];
+        const issue = services.issues.get(id as string, sections);
         const refs = loadRefs(db, [issue, ...issue.children]);
-        return toolResult(
-          presentIssueDetail(db, issue, include, refs, {
-            limit: commentsLimit,
-            cursor: commentsCursor,
-          }),
-        );
+        return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
   );
 
@@ -349,6 +364,58 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
         }
       }),
   );
+
+  /**
+   * The `ids` form of `get_issue`: found issues in first-seen order, each
+   * once, and the refs that name no live issue in `notFound`.
+   */
+  function readIssues(
+    ids: string[],
+    include: IssueInclude[],
+    page: CommentsPage,
+  ) {
+    /** The issue, or undefined if `ref` names no live issue. */
+    const find = (ref: string): IssueDetail | undefined => {
+      try {
+        return services.issues.get(ref, include);
+      } catch (err) {
+        if (err instanceof ServiceError && err.code === "not_found") {
+          return undefined;
+        }
+        throw err;
+      }
+    };
+    const seenKeys = new Set<string>();
+    const seenIds = new Set<string>();
+    const found: IssueDetail[] = [];
+    const notFound: string[] = [];
+    for (const ref of ids) {
+      // Case-insensitive: identifiers are, and stored ULIDs are upper
+      // case, so a lower-case ULID is retried upper-cased.
+      const key = ref.toUpperCase();
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const issue = find(ref) ?? (key === ref ? undefined : find(key));
+      if (!issue) {
+        notFound.push(ref);
+        continue;
+      }
+      // An identifier and the ULID of the same issue count once.
+      if (seenIds.has(issue.id)) continue;
+      seenIds.add(issue.id);
+      found.push(issue);
+    }
+    const refs = loadRefs(
+      db,
+      found.flatMap((issue) => [issue, ...issue.children]),
+    );
+    return {
+      items: found.map((issue) =>
+        presentIssueDetail(db, issue, include, refs, page),
+      ),
+      ...compactObject({ notFound }),
+    };
+  }
 
   type Fields = {
     title?: string;
@@ -577,7 +644,7 @@ function pageComments<T extends { id: string; createdAt: string }>(
 /**
  * The `get_issue` item: the compact issue with the full description, plus
  * the requested `include` sections. `refs` must cover the issue and its
- * children (`get_issues` loads them once for the whole batch). Comments are
+ * children (the `ids` form loads them once for the whole batch). Comments are
  * one page (`commentsPage`, default the 3 newest) plus the total and a
  * cursor to older ones; REST and the dashboard still get every comment.
  */

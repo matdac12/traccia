@@ -446,15 +446,58 @@ describe("batch_create_issues", () => {
     const worker = await start("?profile=worker");
     const names = (await worker.client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("batch_create_issues");
-    expect(names).toContain("get_issues");
     const readonly = await start("?profile=readonly");
     const ro = (await readonly.client.listTools()).tools.map((t) => t.name);
-    expect(ro).toContain("get_issues");
     expect(ro).not.toContain("batch_create_issues");
   });
 });
 
-describe("get_issues", () => {
+describe("get_issue with ids (batch read)", () => {
+  it("takes exactly one of id and ids", async () => {
+    const { call, services } = await start();
+    services.issues.create("you", { project: "ALP", title: "A" });
+    const both = await call("get_issue", { id: "ALP-1", ids: ["ALP-1"] });
+    expect(both.isError).toBe(true);
+    expect(both.text).toContain("exactly one of 'id' or 'ids'");
+    const neither = await call("get_issue", {});
+    expect(neither.isError).toBe(true);
+    expect(neither.text).toContain("exactly one of 'id' or 'ids'");
+  });
+
+  it("replaces get_issues", async () => {
+    const { call } = await start();
+    const res = await call("get_issues", { ids: ["ALP-1"] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Tool get_issues not found");
+  });
+
+  it("pages each issue's comments like the single form", async () => {
+    const { call, services } = await start();
+    const a = services.issues.create("you", { project: "ALP", title: "A" });
+    for (const body of ["1", "2", "3", "4", "5"]) {
+      services.comments.create("you", a.id, { body });
+    }
+    const page1 = await call("get_issue", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+    });
+    const item = page1.data.items[0];
+    expect(item.comments.map((c: { body: string }) => c.body)).toEqual([
+      "3",
+      "4",
+      "5",
+    ]);
+    expect(item.commentCount).toBe(5);
+    const page2 = await call("get_issue", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+      commentsCursor: item.commentsNextCursor,
+    });
+    expect(
+      page2.data.items[0].comments.map((c: { body: string }) => c.body),
+    ).toEqual(["1", "2"]);
+  });
+
   it("returns found issues in order, deduplicated, with notFound for the rest", async () => {
     const { call, services } = await start();
     const a = services.issues.create("you", {
@@ -472,7 +515,7 @@ describe("get_issues", () => {
     services.comments.create("you", a.id, { body: "hello" });
     await services.trash.delete("you", "issue", gone.id, { purge: false });
 
-    const res = await call("get_issues", {
+    const res = await call("get_issue", {
       ids: ["alp-2", "ALP-1", "ALP-2", "ALP-99", gone.identifier, a.id],
     });
     expect(res.isError, res.text).toBe(false);
@@ -494,7 +537,7 @@ describe("get_issues", () => {
     expect(first.activity).toBeUndefined();
     expect(second).toMatchObject({ parent: "ALP-1" });
 
-    const explicit = await call("get_issues", {
+    const explicit = await call("get_issue", {
       ids: ["ALP-1"],
       include: ["comments"],
     });
@@ -510,28 +553,28 @@ describe("get_issues", () => {
       id: "ALP-1",
       include: ["relations", "children"],
     });
-    const batch = await call("get_issues", { ids: ["ALP-1"] });
+    const batch = await call("get_issue", { ids: ["ALP-1"] });
     expect(batch.data.items[0]).toEqual(single.data);
   });
 
   it("succeeds with only notFound and rejects more than 20 ids", async () => {
     const { call } = await start();
-    const none = await call("get_issues", { ids: ["ALP-1"] });
+    const none = await call("get_issue", { ids: ["ALP-1"] });
     expect(none.isError).toBe(false);
     expect(none.data).toEqual({ items: [], notFound: ["ALP-1"] });
 
-    const many = await call("get_issues", {
+    const many = await call("get_issue", {
       ids: Array.from({ length: 21 }, (_, i) => `ALP-${i + 1}`),
     });
     expect(many.isError).toBe(true);
-    expect((await call("get_issues", { ids: [] })).isError).toBe(true);
+    expect((await call("get_issue", { ids: [] })).isError).toBe(true);
   });
 
   it("matches ids case-insensitively, first-seen order, no false notFound", async () => {
     const { call, services } = await start();
     const a = services.issues.create("you", { project: "ALP", title: "A" });
     services.issues.create("you", { project: "ALP", title: "B" });
-    const res = await call("get_issues", {
+    const res = await call("get_issue", {
       ids: [a.id.toLowerCase(), "alp-2", a.id, "ALP-2"],
     });
     expect(ids(res.data.items)).toEqual(["ALP-1", "ALP-2"]);

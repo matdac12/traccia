@@ -741,9 +741,9 @@ describe("get_issue comments", () => {
     expect(flat).toHaveLength(7);
   });
 
-  it("applies the same default to get_issues", async () => {
+  it("applies the same default to the ids form", async () => {
     const { agent } = await sevenComments();
-    const res = await agent("get_issues", {
+    const res = await agent("get_issue", {
       ids: ["ALP-1"],
       include: ["comments"],
     });

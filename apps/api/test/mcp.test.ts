@@ -74,7 +74,7 @@ describe("MCP endpoint", () => {
 
     // The exact tool list is pinned in mcp-tool-list.test.ts.
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(23);
     expect(tools.map((t) => t.name)).not.toContain("whoami");
     expect(client.getInstructions()).toContain(
       "Writes are attributed to: agent.",

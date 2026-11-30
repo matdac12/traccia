@@ -32,10 +32,10 @@ export type McpContext = {
  */
 export const mcpServerInstructions = (actor: Actor) =>
   [
-    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many via get_issues. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
+    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many with get_issue ids. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
     "",
     "More:",
-    "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text. Page with nextCursor.",
+    "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text and the 3 newest comments (commentsCursor pages back). Page with nextCursor.",
     "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
     `- Writes are attributed to: ${actor}.`,
     "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
