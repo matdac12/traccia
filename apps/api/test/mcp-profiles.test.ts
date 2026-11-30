@@ -146,6 +146,10 @@ describe("MCP server instructions", () => {
     expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
   });
 
+  it("points partial description changes at descriptionEdits", () => {
+    expect(MCP_SERVER_INSTRUCTIONS).toContain("descriptionEdits");
+  });
+
   it("carries the highest-signal guidance in a self-contained first 512 characters", () => {
     // The opening paragraph fits in 512 characters, so a client that cuts
     // there still gets complete guidance.
