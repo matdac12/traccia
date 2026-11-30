@@ -302,3 +302,14 @@ A later audit found tools silently dropping misnamed arguments and bytes spent o
 - **HTTP compression** for the whole API: JSON and text responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding` (event streams and range responses are not).
 
 Result: `tools/list` bytes per profile: `full` 21,092 → 19,748, `worker` 17,746 → 16,662, `readonly` 8,925 → 8,371 (gzip on the wire: `full` 4,164). On a parent issue with 4 children, 5 comments and one blocker, a default `get_issue` answer went from 3,019 to 1,835 bytes; a default `list_issues` page on realistic issues from 17,880 bytes (50 items) to 7,819 (25 items).
+
+### Speed pass
+
+Server time only: every MCP answer stays byte for byte the same, with no migration and no new index.
+
+- **Servers are reused.** `/mcp` keeps a small pool of built servers per actor and profile (at most 4 idle each). A request takes one for itself alone and returns it when its answer is sent, so a server never serves two requests at once. Services are built once per route, and each server converts its `tools/list` once.
+- **`get_issue` pages comments in SQL**: the requested page and a `COUNT(*)`, instead of loading every comment; comment and issue attachments come from one query. REST and the dashboard still read every comment.
+- **`get_issue` with `ids` batches its reads**: one query resolves all refs, and relations, children and activity load in one query each for the whole batch.
+- **Saves answer from the saved row**: `save_issue` and `batch_create_issues` no longer read the issue again after the write; `list_issue_labels` looks a project name up once per call.
+
+`pnpm --filter api bench:mcp` times the hot calls through the real route on an in-memory fixture (`--dump <file>` writes normalized answers to diff two versions). Medians of 3 runs on one Windows laptop, 200 calls each: `save_comment` 2.3 → 1.1 ms, `tools/list` 3.2 → 0.5 ms, `get_issue` with 20 `ids` 12.7 → 2.2 ms, `get_issue` on an issue with 172 comments 3.1 → 1.8 ms.
