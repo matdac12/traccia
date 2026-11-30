@@ -122,6 +122,12 @@ describe("issues.update descriptionEdits", () => {
     expect(reload().description).toBe(BODY);
   });
 
+  it("refuses an empty oldText when called directly, without looping", () => {
+    expect(
+      code(() => applyDescriptionEdits("abc", [{ oldText: "", newText: "x" }])),
+    ).toBe("validation_error");
+  });
+
   it("counts overlapping occurrences as several matches", () => {
     expect(() =>
       applyDescriptionEdits("aaa", [{ oldText: "aa", newText: "b" }]),

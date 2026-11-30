@@ -322,6 +322,21 @@ describe("issues", () => {
     });
     expect(ok.status).toBe(200);
     expect(ok.json.description).toBe("one 2 three");
+    const create = await t.call("POST", "/issues", {
+      body: {
+        project: t.project.id,
+        title: "New",
+        descriptionEdits: [{ oldText: "a", newText: "b" }],
+      },
+    });
+    expect(create.status).toBe(400);
+    expect(create.json.error.code).toBe("validation_error");
+    expect(JSON.stringify(create.json.error.details)).toContain(
+      "descriptionEdits only applies when updating",
+    );
+    expect(
+      (await t.call("GET", "/issues")).json.items.map((i: any) => i.title),
+    ).toEqual(["A"]);
     const miss = await t.call("PATCH", `/issues/${a.identifier}`, {
       body: {
         title: "B",

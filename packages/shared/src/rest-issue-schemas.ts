@@ -4,7 +4,11 @@ import {
   listIssuesInputSchema,
   moveIssuePositionInputSchema,
 } from "./issue-list-schemas.js";
-import { ISSUE_INCLUDES, updateIssueInputSchema } from "./schemas.js";
+import {
+  createIssueInputSchema,
+  ISSUE_INCLUDES,
+  updateIssueInputSchema,
+} from "./schemas.js";
 
 // Query/body schemas for the issue REST routes (TRC-32). Query strings
 // arrive as text, so numbers and booleans are coerced here; everything else
@@ -67,6 +71,19 @@ export const getIssueQuerySchema = z.object({
         ),
       z.array(z.enum(ISSUE_INCLUDES)),
     )
+    .optional(),
+});
+
+/**
+ * `POST /v1/issues`. `descriptionEdits` is refused rather than silently
+ * dropped: it edits an existing description, so it only applies to PATCH.
+ */
+export const createIssueBodySchema = createIssueInputSchema.extend({
+  descriptionEdits: z
+    .undefined({
+      error:
+        "descriptionEdits only applies when updating (PATCH); send 'description' to create.",
+    })
     .optional(),
 });
 

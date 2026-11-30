@@ -192,6 +192,13 @@ export function applyDescriptionEdits(
   edits: readonly DescriptionEdit[],
 ): string {
   return edits.reduce((current, { oldText, newText }, index) => {
+    if (!oldText) {
+      throw new ServiceError(
+        "validation_error",
+        `descriptionEdits[${index}]: oldText must not be empty. Nothing was saved.`,
+        { index },
+      );
+    }
     const at = current.indexOf(oldText);
     // Overlapping occurrences count too: "aa" in "aaa" is ambiguous.
     let matches = 0;
