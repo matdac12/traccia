@@ -254,7 +254,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Markdown; replaces the whole text."),
         descriptionEdits: z
-          .array(z.object({ oldText: z.string(), newText: z.string() }))
+          .array(z.object({ oldText: z.string().min(1), newText: z.string() }))
+          .min(1)
+          .max(20)
           .optional()
           .describe(
             "Update only, not with description: exact replacements applied in order; each oldText must match once.",

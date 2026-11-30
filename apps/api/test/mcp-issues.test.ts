@@ -1095,6 +1095,14 @@ describe("save_issue descriptionEdits", () => {
     });
     expect(create.isError).toBe(true);
     expect(create.text).toContain("only applies when updating");
+    // The tool schema itself carries the 1-20 bound and non-empty oldText.
+    for (const bad of [[], [{ oldText: "", newText: "x" }]]) {
+      const res = await call("save_issue", {
+        id: "ALP-1",
+        descriptionEdits: bad,
+      });
+      expect(res.isError, JSON.stringify(bad)).toBe(true);
+    }
     expect(snapshot(sqlite)).toEqual(before);
   });
 });

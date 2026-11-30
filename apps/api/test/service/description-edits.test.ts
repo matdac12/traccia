@@ -100,6 +100,8 @@ describe("issues.update descriptionEdits", () => {
     expect(err.code).toBe("validation_error");
     expect(err.message).toContain("descriptionEdits[1]");
     expect(err.message).toContain("0 matches");
+    expect(err.message).toContain("re-read");
+    expect(err.message).not.toContain("make it unique");
     const after = reload();
     expect(after.title).toBe("T");
     expect(after.description).toBe(BODY);

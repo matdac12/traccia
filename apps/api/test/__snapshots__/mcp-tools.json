@@ -1069,12 +1069,15 @@
         },
         "descriptionEdits": {
           "description": "Update only, not with description: exact replacements applied in order; each oldText must match once.",
+          "minItems": 1,
+          "maxItems": 20,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "oldText": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
               },
               "newText": {
                 "type": "string"

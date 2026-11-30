@@ -199,7 +199,11 @@ export function applyDescriptionEdits(
     if (matches !== 1) {
       throw new ServiceError(
         "validation_error",
-        `descriptionEdits[${index}]: oldText has ${matches} matches in the description; it must match exactly once (add surrounding text to make it unique). Nothing was saved.`,
+        `descriptionEdits[${index}]: oldText has ${matches} matches in the description; it must match exactly once (${
+          matches
+            ? "add surrounding text to make it unique"
+            : "re-read the issue with get_issue: the text may have changed, or an earlier edit replaced it"
+        }). Nothing was saved.`,
         { index, matches },
       );
     }
