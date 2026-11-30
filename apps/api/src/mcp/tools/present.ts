@@ -1,7 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../../db/connection.js";
 import {
-  attachments,
   issueLabels,
   issues,
   labels,
@@ -180,20 +179,4 @@ export function presentComment(c: Comment, commentAttachments: Attachment[]) {
     attachments: commentAttachments.map(presentAttachment),
     deleted: c.deletedAt ? true : undefined,
   });
-}
-
-/** Live attachments grouped by the comment they hang off. */
-export function attachmentsByComment(db: Db, issueId: string) {
-  const rows = db
-    .select()
-    .from(attachments)
-    .where(and(eq(attachments.issueId, issueId), isNull(attachments.deletedAt)))
-    .orderBy(attachments.createdAt, attachments.id)
-    .all();
-  const byComment = new Map<string, Attachment[]>();
-  for (const { storageKey: _k, ...a } of rows) {
-    if (!a.commentId) continue;
-    byComment.set(a.commentId, [...(byComment.get(a.commentId) ?? []), a]);
-  }
-  return byComment;
 }

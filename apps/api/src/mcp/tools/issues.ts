@@ -10,7 +10,11 @@ import { z } from "zod";
 import type { Db } from "../../db/connection.js";
 import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
-import { createCommentTx } from "../../service/comments.js";
+import {
+  type Attachment,
+  listIssueAttachments,
+} from "../../service/attachments.js";
+import { createCommentTx, pageIssueComments } from "../../service/comments.js";
 import {
   type Issue,
   type IssueDetail,
@@ -31,7 +35,6 @@ import { strictObject } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
-  attachmentsByComment,
   compactIssue,
   compactIssues,
   compactObject,
@@ -285,7 +288,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           "children",
           "relations",
         ];
-        const issue = services.issues.get(id as string, sections);
+        const issue = services.issues.get(
+          id as string,
+          detailSections(sections),
+        );
         const refs = loadRefs(db, [issue]);
         return toolResult(presentIssueDetail(db, issue, sections, refs, page));
       }),
@@ -392,7 +398,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     /** The issue, or undefined if `ref` names no live issue. */
     const find = (ref: string): IssueDetail | undefined => {
       try {
-        return services.issues.get(ref, include);
+        return services.issues.get(ref, detailSections(include));
       } catch (err) {
         if (err instanceof ServiceError && err.code === "not_found") {
           return undefined;
@@ -600,45 +606,51 @@ export type CommentsPage = { limit?: number; cursor?: string };
 
 /**
  * One page of an issue's comments, counted back from the newest (by
- * `createdAt`, then id) and returned oldest first. Replies carry `parentId`.
- * The cursor holds the oldest comment returned, so the next page is
- * everything strictly older: new comments or another limit never repeat or
- * skip one.
+ * `createdAt`, then id) and returned oldest first, with the total, read in
+ * SQL. Replies carry `parentId`. The cursor holds the oldest comment
+ * returned, so the next page is everything strictly older: new comments or
+ * another limit never repeat or skip one.
  */
-function pageComments<T extends { id: string; createdAt: string }>(
-  all: T[],
-  page: CommentsPage,
-): { comments: T[]; nextCursor?: string } {
-  const limit = page.limit ?? DEFAULT_COMMENTS;
-  const key = (c: { createdAt: string; id: string }) =>
-    `${c.createdAt} ${c.id}`;
-  const oldestFirst = [...all].sort((a, b) => key(a).localeCompare(key(b)));
-  let older = oldestFirst;
+function pageComments(db: Db, issueId: string, page: CommentsPage) {
+  let before: { createdAt: string; id: string } | undefined;
   if (page.cursor) {
     const c = decodeCursor(page.cursor) as { t?: unknown; i?: unknown };
     if (typeof c.t !== "string" || typeof c.i !== "string") {
       throw new ServiceError("validation_error", "Invalid cursor");
     }
-    const before = key({ createdAt: c.t, id: c.i });
-    older = oldestFirst.filter((x) => key(x).localeCompare(before) < 0);
+    before = { createdAt: c.t, id: c.i };
   }
-  const comments = older.slice(Math.max(older.length - limit, 0));
+  const { comments, total, more } = pageIssueComments(db, issueId, {
+    limit: page.limit ?? DEFAULT_COMMENTS,
+    before,
+  });
   const first = comments[0];
   return {
     comments,
-    ...(first && older.length > comments.length
+    total,
+    ...(first && more
       ? { nextCursor: encodeCursor({ t: first.createdAt, i: first.id }) }
       : {}),
   };
 }
 
 /**
+ * The sections `services.issues.get` loads for a `get_issue` include:
+ * `presentIssueDetail` reads comments and attachments itself.
+ */
+function detailSections(include: readonly IssueInclude[]): IssueInclude[] {
+  return include.filter((s) => s !== "comments" && s !== "attachments");
+}
+
+/**
  * The `get_issue` item: the compact issue with the full description, plus
  * the requested `include` sections, empty ones (and empty relation lists)
  * omitted. `refs` must cover the issue (the `ids` form loads them once for
- * the whole batch). Comments are
- * one page (`commentsPage`, default the 3 newest) plus the total and a
- * cursor to older ones; REST and the dashboard still get every comment.
+ * the whole batch). `issue` comes from `services.issues.get` with
+ * `detailSections(include)`: comments and attachments are read here, the
+ * attachments once for both sections. Comments are one page
+ * (`commentsPage`, default the 3 newest) plus the total and a cursor to
+ * older ones; REST and the dashboard still get every comment.
  */
 export function presentIssueDetail(
   db: Db,
@@ -648,14 +660,22 @@ export function presentIssueDetail(
   commentsPage: CommentsPage = {},
 ) {
   const withComments = include.includes("comments");
-  const withAttachments = withComments
-    ? attachmentsByComment(db, issue.id)
-    : new Map();
-  const flat = issue.comments.flatMap(({ replies, ...top }) => [
-    top,
-    ...replies,
-  ]);
-  const page = withComments ? pageComments(flat, commentsPage) : undefined;
+  const withAttachments = include.includes("attachments");
+  const files =
+    withComments || withAttachments ? listIssueAttachments(db, issue.id) : [];
+  const filesByComment = new Map<string, Attachment[]>();
+  if (withComments) {
+    for (const a of files) {
+      if (!a.commentId) continue;
+      filesByComment.set(a.commentId, [
+        ...(filesByComment.get(a.commentId) ?? []),
+        a,
+      ]);
+    }
+  }
+  const page = withComments
+    ? pageComments(db, issue.id, commentsPage)
+    : undefined;
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
@@ -666,14 +686,12 @@ export function presentIssueDetail(
     startedAt: issue.startedAt,
     completedAt: issue.completedAt,
     canceledAt: issue.canceledAt,
-    commentCount: withComments ? flat.length : undefined,
+    commentCount: page?.total,
     comments: page?.comments.map((c) =>
-      presentComment(c, withAttachments.get(c.id) ?? []),
+      presentComment(c, filesByComment.get(c.id) ?? []),
     ),
     commentsNextCursor: page?.nextCursor,
-    attachments: include.includes("attachments")
-      ? issue.attachments.map(presentAttachment)
-      : undefined,
+    attachments: withAttachments ? files.map(presentAttachment) : undefined,
     children: include.includes("children")
       ? issue.children.map(childItem)
       : undefined,
