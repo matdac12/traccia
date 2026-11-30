@@ -2,13 +2,11 @@ import {
   type Actor,
   type IssueInclude,
   mcpPaginationShape,
-  PURGE_NOTE,
   ServiceError,
 } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { canPurge } from "../../auth/permissions.js";
 import type { Db } from "../../db/connection.js";
 import type { DbHandle } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
@@ -28,12 +26,7 @@ import {
 } from "../../service/relations.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
-import {
-  CREATE_OR_UPDATE,
-  DESTRUCTIVE,
-  PURGE_DENIED_MESSAGE,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
   attachmentsByComment,
@@ -507,28 +500,6 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       }),
     );
   }
-
-  server.registerTool(
-    "delete_issue",
-    {
-      annotations: DESTRUCTIVE,
-      description: `Soft-delete an issue with its sub-issues, comments and attachments (restorable via restore). ${PURGE_NOTE}`,
-      inputSchema: {
-        id: z.string().describe("Issue identifier."),
-        purge: z.boolean().optional(),
-      },
-    },
-    ({ id, purge }) =>
-      runLogged(ctx, "delete_issue", async () => {
-        if (purge && !canPurge(actor, ctx.container.config)) {
-          return toolError(PURGE_DENIED_MESSAGE);
-        }
-        const result = await services.trash.delete(actor, "issue", id, {
-          purge: purge ?? false,
-        });
-        return toolResult({ ...result });
-      }),
-  );
 }
 
 export function relationItem(r: {

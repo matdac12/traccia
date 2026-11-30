@@ -49,13 +49,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   save_issue_label: CREATE,
   update_document: IDEMPOTENT_WRITE,
   restore: IDEMPOTENT_WRITE,
-  delete_issue: DELETE,
-  delete_comment: DELETE,
-  delete_attachment: DELETE,
-  delete_memory: DELETE,
-  delete_document: DELETE,
-  delete_project: DELETE,
-  delete_milestone: DELETE,
+  delete: DELETE,
 };
 
 /**
@@ -218,8 +212,8 @@ describe("MCP profiles", () => {
 
   it.each([
     ["readonly", "save_issue"],
-    ["readonly", "delete_issue"],
-    ["worker", "delete_issue"],
+    ["readonly", "delete"],
+    ["worker", "delete"],
     ["worker", "restore"],
     ["worker", "save_project"],
     ["worker", "save_milestone"],

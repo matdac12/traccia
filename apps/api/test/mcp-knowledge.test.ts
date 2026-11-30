@@ -95,7 +95,7 @@ describe("memory tools", () => {
       project: "Alpha",
       title: "T",
     });
-    const del = await call(agent, "delete_memory", { id: m.data.id });
+    const del = await call(agent, "delete", { type: "memory", id: m.data.id });
     expect(del.isError).toBe(false);
     expect((await call(agent, "get_memory", { id: m.data.id })).isError).toBe(
       true,
@@ -121,8 +121,9 @@ describe("memory tools", () => {
       false,
     );
 
-    await call(agent, "delete_memory", { id: m.data.id });
-    const purged = await call(agent, "delete_memory", {
+    await call(agent, "delete", { type: "memory", id: m.data.id });
+    const purged = await call(agent, "delete", {
+      type: "memory",
       id: m.data.id,
       purge: true,
     });
@@ -479,7 +480,7 @@ describe("document tools", () => {
     const empty = await call(agent, "update_document", { id: d.data.id });
     expect(empty.text).toMatch(/No fields/);
 
-    await call(agent, "delete_document", { id: d.data.id });
+    await call(agent, "delete", { type: "document", id: d.data.id });
     expect((await call(agent, "get_document", { id: d.data.id })).isError).toBe(
       true,
     );
@@ -487,10 +488,15 @@ describe("document tools", () => {
       (await call(agent, "restore", { type: "document", id: d.data.id }))
         .isError,
     ).toBe(false);
-    await call(agent, "delete_document", { id: d.data.id });
+    await call(agent, "delete", { type: "document", id: d.data.id });
     expect(
-      (await call(agent, "delete_document", { id: d.data.id, purge: true }))
-        .isError,
+      (
+        await call(agent, "delete", {
+          type: "document",
+          id: d.data.id,
+          purge: true,
+        })
+      ).isError,
     ).toBe(false);
   });
 });

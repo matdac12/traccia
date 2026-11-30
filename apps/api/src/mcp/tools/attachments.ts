@@ -1,5 +1,4 @@
 import { Readable } from "node:stream";
-import { PURGE_NOTE } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -15,12 +14,7 @@ import {
 } from "../../storage/index.js";
 import { sniffType } from "../../storage/validation.js";
 import { runTool, toolResult } from "../errors.js";
-import {
-  CREATE_OR_UPDATE,
-  DESTRUCTIVE,
-  explainPurgeDenied,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import type { SourceFetcher } from "../ssrf-fetch.js";
 
@@ -80,7 +74,7 @@ export async function readAll(stream: Readable): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** Registers `create_attachment`, `get_attachment` and `delete_attachment`. */
+/** Registers `create_attachment` and `get_attachment` (deletes go through `delete`). */
 export function registerAttachmentTools(
   server: McpServer,
   ctx: McpContext,
@@ -89,7 +83,7 @@ export function registerAttachmentTools(
   const { container, actor } = ctx;
   const { config, db, logger } = container;
   const { storage, fetchSource } = deps;
-  const { attachments, trash } = createServices({
+  const { attachments } = createServices({
     db,
     defaultIssueKey: config.defaultIssueKey,
     allowAgentPurge: config.allowAgentPurge,
@@ -241,36 +235,6 @@ export function registerAttachmentTools(
           }
         }
         return result;
-      }),
-  );
-
-  server.registerTool(
-    "delete_attachment",
-    {
-      annotations: DESTRUCTIVE,
-      description: `Soft-delete an attachment (restorable). ${PURGE_NOTE}`,
-      inputSchema: {
-        id: z.string().min(1).describe("Attachment id."),
-        purge: z.boolean().default(false).optional(),
-      },
-    },
-    ({ id, purge }) =>
-      run("delete_attachment", async () => {
-        if (purge === true) {
-          // Permission, the two-step rule and file removal live in trash.purge.
-          const result = await trash
-            .purge(actor, "attachment", id)
-            .catch(explainPurgeDenied);
-          for (const storageKey of result.failedFiles) {
-            logger.error("purged attachment file not removed", {
-              attachmentId: id,
-              storageKey,
-            });
-          }
-          return toolResult({ id, deleted: true, purged: true });
-        }
-        await trash.delete(actor, "attachment", id);
-        return toolResult({ id, deleted: true, purged: false });
       }),
   );
 }

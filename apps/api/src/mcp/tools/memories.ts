@@ -3,13 +3,7 @@ import { mcpPaginationShape } from "@traccia/shared";
 import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
 import type { McpContext } from "../server.js";
-import {
-  CREATE_OR_UPDATE,
-  DESTRUCTIVE,
-  defineTool,
-  explainPurgeDenied,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
 import { compactObject, descriptionSnippet } from "./present.js";
 import { mcpServices } from "./services.js";
 
@@ -34,11 +28,8 @@ const presentMemory = (m: Memory, project: string) =>
     deleted: m.deletedAt ? true : undefined,
   });
 
-const PURGE_NOTE =
-  "Soft-delete a memory (restorable via restore). purge=true permanently removes an already-deleted memory; agents may purge memories.";
-
 export function registerMemoryTools(server: McpServer, ctx: McpContext) {
-  const { memories, projects, trash } = mcpServices(ctx);
+  const { memories, projects } = mcpServices(ctx);
   const present = (m: Memory) =>
     presentMemory(m, projects.get(m.projectId).key);
 
@@ -111,27 +102,5 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
       expectedUpdatedAt: z.string().optional(),
     },
     (args) => present(memories.save(ctx.actor, args)),
-  );
-
-  defineTool(
-    server,
-    ctx,
-    "delete_memory",
-    PURGE_NOTE,
-    DESTRUCTIVE,
-    {
-      id: z.string().min(1).describe("Memory id."),
-      purge: z.boolean().optional(),
-    },
-    async ({ id, purge }) => {
-      try {
-        return {
-          ...(await trash.delete(ctx.actor, "memory", id, { purge })),
-        };
-      } catch (err) {
-        if (purge) explainPurgeDenied(err);
-        throw err;
-      }
-    },
   );
 }

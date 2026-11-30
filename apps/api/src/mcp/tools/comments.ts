@@ -1,16 +1,10 @@
-import { mcpPaginationShape, PURGE_NOTE, ServiceError } from "@traccia/shared";
+import { mcpPaginationShape, ServiceError } from "@traccia/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { canPurge } from "../../auth/permissions.js";
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveIssue } from "../../service/issues.js";
 import { toolError, toolResult } from "../errors.js";
-import {
-  CREATE_OR_UPDATE,
-  DESTRUCTIVE,
-  PURGE_DENIED_MESSAGE,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import { attachmentsByComment, presentComment } from "./present.js";
 import { runLogged } from "./run.js";
@@ -122,28 +116,6 @@ export function registerCommentTools(server: McpServer, ctx: McpContext) {
           parentId,
         });
         return toolResult(presentComment(c, []));
-      }),
-  );
-
-  server.registerTool(
-    "delete_comment",
-    {
-      annotations: DESTRUCTIVE,
-      description: `Soft-delete a comment and its replies (restorable via restore). ${PURGE_NOTE}`,
-      inputSchema: {
-        id: z.string().describe("Comment id."),
-        purge: z.boolean().optional(),
-      },
-    },
-    ({ id, purge }) =>
-      runLogged(ctx, "delete_comment", async () => {
-        if (purge && !canPurge(ctx.actor, ctx.container.config)) {
-          return toolError(PURGE_DENIED_MESSAGE);
-        }
-        const result = await services.trash.delete(ctx.actor, "comment", id, {
-          purge: purge ?? false,
-        });
-        return toolResult({ ...result });
       }),
   );
 }

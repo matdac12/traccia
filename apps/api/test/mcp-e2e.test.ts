@@ -167,7 +167,7 @@ describe("MCP end-to-end scenario", () => {
     ]);
 
     // Delete, list with includeDeleted, restore.
-    await ok(agent, "delete_issue", { id: issue.identifier });
+    await ok(agent, "delete", { type: "issue", id: issue.identifier });
     expect(await ids({ query: "needle-in-description" })).toEqual([]);
     const withDeleted = await ids({ includeDeleted: true, project: "PLT" });
     expect(withDeleted).toContain(issue.identifier);
@@ -178,14 +178,19 @@ describe("MCP end-to-end scenario", () => {
     expect(restored.attachments).toHaveLength(1);
 
     // Agents cannot purge by default; `you` can, once soft-deleted.
-    await ok(agent, "delete_issue", { id: issue.identifier });
-    const denied = await agent("delete_issue", {
+    await ok(agent, "delete", { type: "issue", id: issue.identifier });
+    const denied = await agent("delete", {
+      type: "issue",
       id: issue.identifier,
       purge: true,
     });
     expect(denied.isError).toBe(true);
     expect(denied.text).toMatch(/Agents cannot purge by default/);
-    await ok(you, "delete_issue", { id: issue.identifier, purge: true });
+    await ok(you, "delete", {
+      type: "issue",
+      id: issue.identifier,
+      purge: true,
+    });
     expect((await agent("get_issue", { id: issue.identifier })).isError).toBe(
       true,
     );

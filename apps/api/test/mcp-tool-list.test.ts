@@ -6,38 +6,35 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createToken } from "../src/service/tokens.js";
 import { createTestApp } from "./helpers/test-app.js";
 
-/** Spec Appendix A.8: the 29 tools, plus the two batch tools (agent-first MCP §5). */
+/**
+ * Spec Appendix A.8 plus the two batch tools (agent-first MCP §5), after the
+ * lean pass (TRC-209): one `delete` replaces the seven `delete_*` tools.
+ */
 const SPEC_TOOLS = [
   "batch_create_issues",
   "get_issues",
   "list_projects",
   "get_project",
   "save_project",
-  "delete_project",
   "list_milestones",
   "save_milestone",
-  "delete_milestone",
   "list_issues",
   "get_issue",
   "save_issue",
-  "delete_issue",
   "list_comments",
   "save_comment",
-  "delete_comment",
   "list_issue_labels",
   "save_issue_label",
   "create_attachment",
   "get_attachment",
-  "delete_attachment",
   "list_memories",
   "get_memory",
   "save_memory",
-  "delete_memory",
   "list_documents",
   "get_document",
   "create_document",
   "update_document",
-  "delete_document",
+  "delete",
   "restore",
 ];
 
@@ -58,7 +55,8 @@ const WHOAMI = "whoami";
  * TRC-201 added get_document offset/limit/includeContent and update_document content, 21248 -> 21890;
  * TRC-202 added batch_create_issues and get_issues, 21890 -> 24371;
  * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658;
- * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058).
+ * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058;
+ * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
@@ -66,7 +64,7 @@ const WHOAMI = "whoami";
  * 18438 -> 18838.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 25058,
+  full: 22184,
   worker: 18838,
   readonly: 10017,
 } as const;
@@ -114,8 +112,8 @@ describe("MCP tool list", () => {
     );
   });
 
-  it("registers 32 tools in total", async () => {
-    expect(await listTools()).toHaveLength(32);
+  it("registers 26 tools in total", async () => {
+    expect(await listTools()).toHaveLength(26);
   });
 
   it.each(Object.entries(SIZE_BASELINE_BYTES))(

@@ -24,9 +24,7 @@ import {
 } from "./attachments.js";
 import {
   CREATE_OR_UPDATE,
-  DESTRUCTIVE,
   defineTool,
-  explainPurgeDenied,
   IDEMPOTENT_WRITE,
   READ_ONLY,
 } from "./helpers.js";
@@ -73,16 +71,13 @@ export function textChunk(full: string, from: number, limit: number) {
   return offset > 0 ? { content, totalChars: full.length } : { content };
 }
 
-const DELETE_NOTE =
-  "Soft-delete a document (restorable via restore). purge=true permanently removes an already-deleted document and its file; agents may purge documents.";
-
 export function registerDocumentTools(
   server: McpServer,
   ctx: McpContext,
   deps: AttachmentToolDeps,
 ) {
   const { config } = ctx.container;
-  const { documents, projects, trash } = createServices({
+  const { documents, projects } = createServices({
     db: ctx.container.db,
     defaultIssueKey: config.defaultIssueKey,
     allowAgentPurge: config.allowAgentPurge,
@@ -273,27 +268,5 @@ export function registerDocumentTools(
       expectedUpdatedAt: z.string().optional(),
     },
     async ({ id, ...patch }) => present(await documents.update(id, patch)),
-  );
-
-  defineTool(
-    server,
-    ctx,
-    "delete_document",
-    DELETE_NOTE,
-    DESTRUCTIVE,
-    {
-      id: z.string().min(1).describe("Document id."),
-      purge: z.boolean().optional(),
-    },
-    async ({ id, purge }) => {
-      try {
-        return {
-          ...(await trash.delete(ctx.actor, "document", id, { purge })),
-        };
-      } catch (err) {
-        if (purge) explainPurgeDenied(err);
-        throw err;
-      }
-    },
   );
 }

@@ -1,6 +1,4 @@
 import {
-  deleteMilestoneToolShape,
-  PURGE_NOTE,
   listMilestonesToolShape,
   ServiceError,
   saveMilestoneToolShape,
@@ -12,9 +10,7 @@ import type { Project } from "../../service/projects.js";
 import type { McpContext } from "../server.js";
 import {
   CREATE_OR_UPDATE,
-  DESTRUCTIVE,
   defineTool,
-  explainPurgeDenied,
   paginate,
   READ_ONLY,
   resolveProjectRef,
@@ -44,7 +40,7 @@ export function milestoneView(
 }
 
 export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
-  const { projects, milestones, trash, stats } = mcpServices(ctx);
+  const { projects, milestones, stats } = mcpServices(ctx);
   const projectsById = (includeDeleted?: boolean) =>
     Object.fromEntries(projects.list({ includeDeleted }).map((p) => [p.id, p]));
 
@@ -121,27 +117,6 @@ export function registerMilestoneTools(server: McpServer, ctx: McpContext) {
       return milestoneView(stats, [saved], projectsById(true), {
         withDescription: true,
       })[0] as Record<string, unknown>;
-    },
-  );
-
-  defineTool(
-    server,
-    ctx,
-    "delete_milestone",
-    `Soft-delete a milestone; its issues are kept with milestone cleared (restorable via restore). ${PURGE_NOTE}`,
-    DESTRUCTIVE,
-    deleteMilestoneToolShape,
-    async (args) => {
-      try {
-        return {
-          ...(await trash.delete(ctx.actor, "milestone", args.id, {
-            purge: args.purge,
-          })),
-        };
-      } catch (err) {
-        if (args.purge) explainPurgeDenied(err);
-        throw err;
-      }
     },
   );
 }

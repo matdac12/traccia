@@ -34,7 +34,7 @@ it("lists the tools worker leaves out, from the real profiles", async () => {
   const doc = await generateToolDocs();
   const worker = doc.split("\n").find((l) => l.includes("profile=worker"));
   expect(worker).toContain(
-    "Not served: `delete_issue`, `delete_comment`, `delete_attachment`, `delete_memory`, `delete_document`, `save_project`, `delete_project`, `save_milestone`, `delete_milestone`, `save_issue_label`, `restore`.",
+    "Not served: `save_project`, `save_milestone`, `save_issue_label`, `restore`, `delete`.",
   );
 });
 
@@ -46,5 +46,5 @@ it("names the profiles that serve each tool", async () => {
     "**Profiles:** full, worker, readonly",
   );
   expect(section("save_issue")).toContain("**Profiles:** full, worker\n");
-  expect(section("delete_issue")).toContain("**Profiles:** full\n");
+  expect(section("delete")).toContain("**Profiles:** full\n");
 });

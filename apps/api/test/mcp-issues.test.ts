@@ -484,11 +484,15 @@ describe("MCP issue tools", () => {
     const you = await connect("you");
     await agent("save_issue", { title: "doomed", project: "ALP" });
 
-    const early = await you("delete_issue", { id: "ALP-1", purge: true });
+    const early = await you("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(early.isError).toBe(true);
     expect(early.text).toContain("must be deleted before");
 
-    const del = await agent("delete_issue", { id: "ALP-1" });
+    const del = await agent("delete", { type: "issue", id: "ALP-1" });
     expect(del.isError).toBe(false);
     expect(del.data).toMatchObject({
       type: "issue",
@@ -499,19 +503,68 @@ describe("MCP issue tools", () => {
     const withDeleted = await agent("list_issues", { includeDeleted: true });
     expect(withDeleted.data.items[0].deleted).toBe(true);
 
-    const denied = await agent("delete_issue", { id: "ALP-1", purge: true });
+    const denied = await agent("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(denied.isError).toBe(true);
     expect(denied.text).toContain("Agents cannot purge by default");
 
     const restored = await agent("restore", { type: "issue", id: "ALP-1" });
     expect(restored.data).toMatchObject({ identifier: "ALP-1" });
-    await agent("delete_issue", { id: "ALP-1" });
+    await agent("delete", { type: "issue", id: "ALP-1" });
 
-    const purged = await you("delete_issue", { id: "ALP-1", purge: true });
+    const purged = await you("delete", {
+      type: "issue",
+      id: "ALP-1",
+      purge: true,
+    });
     expect(purged.isError).toBe(false);
     expect(
       (await you("list_issues", { includeDeleted: true })).data.items,
     ).toHaveLength(0);
+  });
+});
+
+describe("MCP delete tool", () => {
+  it("refuses a type it cannot delete, naming the valid types", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "kept", project: "ALP" });
+    const res = await agent("delete", { type: "todo", id: "ALP-1" });
+    expect(res.isError).toBe(true);
+    for (const type of [
+      "issue",
+      "comment",
+      "attachment",
+      "memory",
+      "document",
+      "milestone",
+      "project",
+    ]) {
+      expect(res.text).toContain(type);
+    }
+    expect((await agent("get_issue", { id: "ALP-1" })).isError).toBe(false);
+  });
+
+  it("takes a project key, name or id as the project id", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    const del = await agent("delete", { type: "project", id: "BET" });
+    expect(del.isError).toBe(false);
+    expect(del.data).toMatchObject({ type: "project", title: "Beta" });
+    const unknown = await agent("delete", { type: "project", id: "Nope" });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain("Known projects: Alpha (ALP)");
+  });
+
+  it("is the only delete tool", async () => {
+    const { connect } = await start();
+    const agent = await connect("agent");
+    const old = await agent("delete_issue", { id: "ALP-1" });
+    expect(old.isError).toBe(true);
+    expect(old.text).toContain("Tool delete_issue not found");
   });
 });
 
@@ -576,7 +629,7 @@ describe("MCP comment tools", () => {
       "requires 'issueId'",
     );
 
-    const del = await agent("delete_comment", { id: top.data.id });
+    const del = await agent("delete", { type: "comment", id: top.data.id });
     expect(del.isError).toBe(false);
     const after = await agent("list_comments", { issueId: "ALP-1" });
     expect(after.data.items.map((c: { body: string }) => c.body)).toEqual([
@@ -590,12 +643,14 @@ describe("MCP comment tools", () => {
       all.data.items.find((c: { id: string }) => c.id === top.data.id).deleted,
     ).toBe(true);
 
-    const denied = await agent("delete_comment", {
+    const denied = await agent("delete", {
+      type: "comment",
       id: top.data.id,
       purge: true,
     });
     expect(denied.text).toContain("Agents cannot purge by default");
-    const purged = await you("delete_comment", {
+    const purged = await you("delete", {
+      type: "comment",
       id: top.data.id,
       purge: true,
     });

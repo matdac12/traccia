@@ -9,6 +9,7 @@ import {
   registerAttachmentTools,
 } from "./tools/attachments.js";
 import { registerCommentTools } from "./tools/comments.js";
+import { registerDeleteTool } from "./tools/delete.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { READ_ONLY } from "./tools/helpers.js";
 import { registerIssueTools } from "./tools/issues.js";
@@ -107,6 +108,7 @@ export function createMcpServer(
   registerMilestoneTools(server, ctx);
   registerLabelTools(server, ctx);
   registerRestoreTool(server, ctx);
+  registerDeleteTool(server, ctx, deps.attachments);
 
   const tools = registeredTools(server);
   for (const [name, tool] of Object.entries(tools)) {
