@@ -332,7 +332,7 @@
   },
   {
     "name": "get_issue",
-    "description": "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log.",
+    "description": "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -352,6 +352,16 @@
               "relations"
             ]
           }
+        },
+        "commentsLimit": {
+          "description": "Default 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "commentsCursor": {
+          "description": "Previous commentsNextCursor: the page before it.",
+          "type": "string"
         }
       },
       "required": [
@@ -460,49 +470,6 @@
       },
       "required": [
         "project"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "list_comments",
-    "description": "List an issue's comments oldest first, replies right after their parent (parentId set).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "issueId": {
-          "type": "string",
-          "description": "Issue identifier (ABC-123)."
-        },
-        "includeDeleted": {
-          "type": "boolean"
-        },
-        "order": {
-          "description": "desc: newest threads first; replies stay oldest first.",
-          "type": "string",
-          "enum": [
-            "asc",
-            "desc"
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 250
-        },
-        "cursor": {
-          "description": "Previous nextCursor.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "issueId"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },

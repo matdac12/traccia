@@ -585,23 +585,14 @@ describe("MCP comment tools", () => {
     expect(reply.data.parentId).toBe(top.data.id);
     await agent("save_comment", { issueId: "ALP-1", body: "second" });
 
-    const list = await agent("list_comments", { issueId: "ALP-1" });
-    expect(list.data.items.map((c: { body: string }) => c.body)).toEqual([
+    const read = await agent("get_issue", { id: "ALP-1" });
+    expect(read.data.comments.map((c: { body: string }) => c.body)).toEqual([
       "top",
       "re",
       "second",
     ]);
-    expect(list.data).not.toHaveProperty("nextCursor");
-    const p1 = await agent("list_comments", { issueId: "ALP-1", limit: 2 });
-    expect(p1.data.items).toHaveLength(2);
-    const p2 = await agent("list_comments", {
-      issueId: "ALP-1",
-      limit: 2,
-      cursor: p1.data.nextCursor,
-    });
-    expect(p2.data.items.map((c: { body: string }) => c.body)).toEqual([
-      "second",
-    ]);
+    expect(read.data.commentCount).toBe(3);
+    expect(read.data).not.toHaveProperty("commentsNextCursor");
 
     const nested = await agent("save_comment", {
       issueId: "ALP-1",
@@ -631,17 +622,11 @@ describe("MCP comment tools", () => {
 
     const del = await agent("delete", { type: "comment", id: top.data.id });
     expect(del.isError).toBe(false);
-    const after = await agent("list_comments", { issueId: "ALP-1" });
-    expect(after.data.items.map((c: { body: string }) => c.body)).toEqual([
+    const after = await agent("get_issue", { id: "ALP-1" });
+    expect(after.data.comments.map((c: { body: string }) => c.body)).toEqual([
       "second",
     ]);
-    const all = await agent("list_comments", {
-      issueId: "ALP-1",
-      includeDeleted: true,
-    });
-    expect(
-      all.data.items.find((c: { id: string }) => c.id === top.data.id).deleted,
-    ).toBe(true);
+    expect(after.data.commentCount).toBe(1);
 
     const denied = await agent("delete", {
       type: "comment",
@@ -657,67 +642,114 @@ describe("MCP comment tools", () => {
     expect(purged.isError).toBe(false);
   });
 
-  it("lists newest threads first with order desc, replies still oldest first", async () => {
+  it("is read through get_issue: list_comments is gone", async () => {
     const { connect } = await start();
     const agent = await connect("agent");
+    const res = await agent("list_comments", { issueId: "ALP-1" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Tool list_comments not found");
+  });
+});
+
+describe("get_issue comments", () => {
+  /** An issue with comments 1..7; "1a" replies to "1" and is the newest but one. */
+  async function sevenComments() {
+    const { connect, services } = await start();
+    const agent = await connect("agent");
     await agent("save_issue", { title: "t", project: "ALP" });
-    const first = await agent("save_comment", { issueId: "ALP-1", body: "1" });
-    const second = await agent("save_comment", { issueId: "ALP-1", body: "2" });
-    for (const [parent, body] of [
-      [first, "1a"],
-      [second, "2a"],
-      [first, "1b"],
-      [second, "2b"],
-    ] as const) {
-      await agent("save_comment", {
+    let first = "";
+    for (const body of ["1", "2", "3", "4", "5", "1a", "6"]) {
+      const c = await agent("save_comment", {
         issueId: "ALP-1",
         body,
-        parentId: parent.data.id,
+        ...(body === "1a" ? { parentId: first } : {}),
       });
+      if (body === "1") first = c.data.id;
     }
-    const bodies = (r: { data: { items: Array<{ body: string }> } }) =>
-      r.data.items.map((c) => c.body);
+    return { agent, services };
+  }
+  const bodies = (r: { data: { comments?: Array<{ body: string }> } }) =>
+    (r.data.comments ?? []).map((c) => c.body);
 
-    const asc = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "asc",
-    });
-    expect(bodies(asc)).toEqual(["1", "1a", "1b", "2", "2a", "2b"]);
-    const desc = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-    });
-    expect(bodies(desc)).toEqual(["2", "2a", "2b", "1", "1a", "1b"]);
-    const page1 = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-      limit: 4,
-    });
-    const page2 = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "desc",
-      limit: 4,
-      cursor: page1.data.nextCursor,
-    });
-    expect([...bodies(page1), ...bodies(page2)]).toEqual(bodies(desc));
-    expect(page2.data).not.toHaveProperty("nextCursor");
+  it("returns the 3 newest comments oldest first, the total and a cursor to older ones", async () => {
+    const { agent } = await sevenComments();
+    const page1 = await agent("get_issue", { id: "ALP-1" });
+    expect(bodies(page1)).toEqual(["5", "1a", "6"]);
+    expect(page1.data.comments[1].parentId).toBeTruthy();
+    expect(page1.data.commentCount).toBe(7);
+    expect(typeof page1.data.commentsNextCursor).toBe("string");
 
-    const switched = await agent("list_comments", {
-      issueId: "ALP-1",
-      order: "asc",
-      limit: 4,
-      cursor: page1.data.nextCursor,
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page1.data.commentsNextCursor,
     });
-    expect(switched.isError).toBe(true);
-    expect(switched.text).toContain("Invalid cursor");
+    expect(bodies(page2)).toEqual(["2", "3", "4"]);
+    expect(page2.data.commentCount).toBe(7);
+    const page3 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page2.data.commentsNextCursor,
+    });
+    expect(bodies(page3)).toEqual(["1"]);
+    expect(page3.data).not.toHaveProperty("commentsNextCursor");
   });
 
-  it("errors on an unknown issue", async () => {
+  it("takes commentsLimit up to 50", async () => {
+    const { agent } = await sevenComments();
+    const all = await agent("get_issue", { id: "ALP-1", commentsLimit: 50 });
+    expect(bodies(all)).toEqual(["1", "2", "3", "4", "5", "1a", "6"]);
+    expect(all.data).not.toHaveProperty("commentsNextCursor");
+    const two = await agent("get_issue", { id: "ALP-1", commentsLimit: 2 });
+    expect(bodies(two)).toEqual(["1a", "6"]);
+    const tooMany = await agent("get_issue", {
+      id: "ALP-1",
+      commentsLimit: 51,
+    });
+    expect(tooMany.isError).toBe(true);
+  });
+
+  it("rejects a malformed comments cursor", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issue", { id: "ALP-1", commentsCursor: "!!" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("Invalid cursor");
+  });
+
+  it("reports commentCount 0 on an issue without comments", async () => {
     const { connect } = await start();
-    const call = await connect("agent");
-    expect((await call("list_comments", { issueId: "ALP-9" })).text).toContain(
-      "not found",
-    );
+    const agent = await connect("agent");
+    await agent("save_issue", { title: "quiet", project: "ALP" });
+    const res = await agent("get_issue", { id: "ALP-1" });
+    expect(res.data.commentCount).toBe(0);
+    expect(res.data).not.toHaveProperty("comments");
+  });
+
+  it("leaves comments out entirely when include omits them", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issue", {
+      id: "ALP-1",
+      include: ["children"],
+    });
+    expect(res.data).not.toHaveProperty("comments");
+    expect(res.data).not.toHaveProperty("commentCount");
+  });
+
+  it("keeps the dashboard path whole: the service still returns every comment", async () => {
+    const { services } = await sevenComments();
+    const flat = services.issues
+      .get("ALP-1", ["comments"])
+      .comments.flatMap((t) => [t, ...t.replies]);
+    expect(flat).toHaveLength(7);
+  });
+
+  it("applies the same default to get_issues", async () => {
+    const { agent } = await sevenComments();
+    const res = await agent("get_issues", {
+      ids: ["ALP-1"],
+      include: ["comments"],
+    });
+    expect(bodies({ data: res.data.items[0] })).toEqual(["5", "1a", "6"]);
+    expect(res.data.items[0].commentCount).toBe(7);
+    expect(typeof res.data.items[0].commentsNextCursor).toBe("string");
   });
 });
 

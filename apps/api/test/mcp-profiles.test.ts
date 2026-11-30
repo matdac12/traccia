@@ -30,7 +30,6 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   list_issues: READ,
   get_issue: READ,
   get_issues: READ,
-  list_comments: READ,
   get_attachment: READ,
   list_memories: READ,
   get_memory: READ,
@@ -55,7 +54,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
 };
 
 /**
- * Spec §2.3 `readonly`: the 13 tools with `readOnlyHint: true`. The server
+ * Spec §2.3 `readonly`: the 12 tools with `readOnlyHint: true`. The server
  * admits every such tool on its own; spelling the list out makes a new read
  * tool fail these tests until it is added here on purpose.
  */
@@ -66,7 +65,6 @@ const READONLY_TOOLS = [
   "get_issues",
   "get_memory",
   "get_project",
-  "list_comments",
   "list_documents",
   "list_issue_labels",
   "list_issues",
@@ -75,7 +73,7 @@ const READONLY_TOOLS = [
   "list_projects",
 ];
 
-/** Spec §2.3 `worker`: the 13 readonly tools plus the 7 everyday writes. */
+/** Spec §2.3 `worker`: the 12 readonly tools plus the 7 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "batch_create_issues",
@@ -193,7 +191,7 @@ describe("MCP profiles", () => {
   it("serves only read-only tools for profile=readonly", async () => {
     const names = await toolNames(await connect("?profile=readonly"));
     expect([...names].sort()).toEqual(READONLY_TOOLS);
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(12);
   });
 
   it("serves exactly the tools annotated read-only for profile=readonly", () => {
@@ -206,7 +204,7 @@ describe("MCP profiles", () => {
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
-    expect(names).toHaveLength(20);
+    expect(names).toHaveLength(19);
   });
 
   it("keeps the full registration order within a profile", async () => {

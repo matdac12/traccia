@@ -24,6 +24,7 @@ import {
   patchRelatedTx,
   type RelationPatch,
 } from "../../service/relations.js";
+import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
@@ -58,6 +59,25 @@ export const INCLUDES = [
   "children",
   "relations",
 ] as const;
+
+/** Comments `get_issue` returns when the caller does not ask for more. */
+export const DEFAULT_COMMENTS = 3;
+export const MAX_COMMENTS = 50;
+
+/** `get_issue`'s comment paging arguments. */
+const commentsPageShape = {
+  commentsLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_COMMENTS)
+    .optional()
+    .describe("Default 3."),
+  commentsCursor: z
+    .string()
+    .optional()
+    .describe("Previous commentsNextCursor: the page before it."),
+};
 
 /** Milestone by name or id inside one project; the error lists what exists. */
 export function resolveMilestoneRef(
@@ -218,17 +238,28 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     {
       annotations: READ_ONLY,
       description:
-        "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log.",
+        "Get one issue with its full markdown description. `include` defaults to comments, attachments, children, relations; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
       inputSchema: {
         id: z.string().describe("Issue identifier (ABC-123)."),
         include: z.array(z.enum(INCLUDES)).optional(),
+        ...commentsPageShape,
       },
     },
-    ({ id, include = ["comments", "attachments", "children", "relations"] }) =>
+    ({
+      id,
+      include = ["comments", "attachments", "children", "relations"],
+      commentsLimit,
+      commentsCursor,
+    }) =>
       runLogged(ctx, "get_issue", () => {
         const issue = services.issues.get(id, include);
         const refs = loadRefs(db, [issue, ...issue.children]);
-        return toolResult(presentIssueDetail(db, issue, include, refs));
+        return toolResult(
+          presentIssueDetail(db, issue, include, refs, {
+            limit: commentsLimit,
+            cursor: commentsCursor,
+          }),
+        );
       }),
   );
 
@@ -510,24 +541,62 @@ export function relationItem(r: {
   return { identifier: r.identifier, title: r.title, status: r.status };
 }
 
+/** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
+export type CommentsPage = { limit?: number; cursor?: string };
+
+/**
+ * One page of an issue's comments, counted back from the newest (by
+ * `createdAt`, then id) and returned oldest first. Replies carry `parentId`.
+ */
+function pageComments<T extends { id: string; createdAt: string }>(
+  all: T[],
+  page: CommentsPage,
+): { comments: T[]; nextCursor?: string } {
+  const limit = page.limit ?? DEFAULT_COMMENTS;
+  let offset = 0;
+  if (page.cursor) {
+    const c = decodeCursor(page.cursor) as { c?: unknown };
+    if (typeof c.c !== "number" || !Number.isInteger(c.c) || c.c < 0) {
+      throw new ServiceError("validation_error", "Invalid cursor");
+    }
+    offset = c.c;
+  }
+  const oldestFirst = [...all].sort((a, b) =>
+    a.createdAt === b.createdAt
+      ? a.id.localeCompare(b.id)
+      : a.createdAt.localeCompare(b.createdAt),
+  );
+  const end = Math.max(oldestFirst.length - offset, 0);
+  const next = offset + limit;
+  return {
+    comments: oldestFirst.slice(Math.max(end - limit, 0), end),
+    ...(next < all.length ? { nextCursor: encodeCursor({ c: next }) } : {}),
+  };
+}
+
 /**
  * The `get_issue` item: the compact issue with the full description, plus
  * the requested `include` sections. `refs` must cover the issue and its
- * children (`get_issues` loads them once for the whole batch).
+ * children (`get_issues` loads them once for the whole batch). Comments are
+ * one page (`commentsPage`, default the 3 newest) plus the total and a
+ * cursor to older ones; REST and the dashboard still get every comment.
  */
 export function presentIssueDetail(
   db: Db,
   issue: IssueDetail,
   include: readonly IssueInclude[],
   refs: ReturnType<typeof loadRefs>,
+  commentsPage: CommentsPage = {},
 ) {
-  const withAttachments = include.includes("comments")
+  const withComments = include.includes("comments");
+  const withAttachments = withComments
     ? attachmentsByComment(db, issue.id)
     : new Map();
   const flat = issue.comments.flatMap(({ replies, ...top }) => [
     top,
     ...replies,
   ]);
+  const page = withComments ? pageComments(flat, commentsPage) : undefined;
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
@@ -538,9 +607,11 @@ export function presentIssueDetail(
     startedAt: issue.startedAt,
     completedAt: issue.completedAt,
     canceledAt: issue.canceledAt,
-    comments: include.includes("comments")
-      ? flat.map((c) => presentComment(c, withAttachments.get(c.id) ?? []))
-      : undefined,
+    commentCount: withComments ? flat.length : undefined,
+    comments: page?.comments.map((c) =>
+      presentComment(c, withAttachments.get(c.id) ?? []),
+    ),
+    commentsNextCursor: page?.nextCursor,
     attachments: include.includes("attachments")
       ? issue.attachments.map(presentAttachment)
       : undefined,

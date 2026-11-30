@@ -21,7 +21,6 @@ const SPEC_TOOLS = [
   "list_issues",
   "get_issue",
   "save_issue",
-  "list_comments",
   "save_comment",
   "list_issue_labels",
   "save_issue_label",
@@ -51,18 +50,20 @@ const SPEC_TOOLS = [
  * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658;
  * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058;
  * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184;
- * `whoami` removed, 22184 -> 21927).
+ * `whoami` removed, 22184 -> 21927; `list_comments` folded into get_issue
+ * comment paging, 21927 -> 21530).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
  * the exact tool sets are pinned in mcp-profiles.test.ts. TRC-207: worker
  * 18438 -> 18838. TRC-209 (`whoami` removed): worker 18838 -> 18581,
- * readonly 10017 -> 9760.
+ * readonly 10017 -> 9760; `list_comments` removed: worker 18581 -> 18184,
+ * readonly 9760 -> 9363.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 21927,
-  worker: 18581,
-  readonly: 9760,
+  full: 21530,
+  worker: 18184,
+  readonly: 9363,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
@@ -108,8 +109,8 @@ describe("MCP tool list", () => {
     );
   });
 
-  it("registers 25 tools in total", async () => {
-    expect(await listTools()).toHaveLength(25);
+  it("registers 24 tools in total", async () => {
+    expect(await listTools()).toHaveLength(24);
   });
 
   it.each(Object.entries(SIZE_BASELINE_BYTES))(
