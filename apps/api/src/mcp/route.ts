@@ -16,6 +16,7 @@ import {
   serverTiming,
 } from "./observe.js";
 import {
+  clearClientState,
   createMcpServer,
   isMcpProfile,
   MCP_PROFILES,
@@ -59,14 +60,17 @@ export function createMcpRoute(
   // A server depends only on the actor and the profile, so built ones are
   // reused (building every tool costs about a millisecond per request).
   const services = buildMcpServices(container, attachments.storage);
-  const servers = createServerPool((key) => {
-    const [actor, profile] = key.split(":") as [Actor, McpProfile];
-    return createMcpServer(
-      { container, actor, services },
-      { attachments },
-      profile,
-    );
-  });
+  const servers = createServerPool(
+    (key) => {
+      const [actor, profile] = key.split(":") as [Actor, McpProfile];
+      return createMcpServer(
+        { container, actor, services },
+        { attachments },
+        profile,
+      );
+    },
+    { reset: clearClientState },
+  );
   const mcp = new Hono<AppEnv>();
 
   mcp.on(["GET", "DELETE"], "/", (c) => c.body(null, 405, { Allow: "POST" }));

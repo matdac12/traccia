@@ -8,14 +8,15 @@ export const MAX_IDLE_SERVERS = 4;
  * keeps at most `maxIdle` idle servers, so memory stays bounded however
  * bursty the traffic. A request that fails is simply not released.
  *
- * A reused server still holds what the last `initialize` told it (client
- * capabilities and version). Requests are stateless, so tools must never
- * read those: they may belong to another client.
+ * `reset` runs on every server kept idle, so nothing from the request it
+ * served (such as the client info an `initialize` leaves behind) outlives
+ * that request.
  */
 export function createServerPool<S>(
   build: (key: string) => S,
-  maxIdle = MAX_IDLE_SERVERS,
+  options: { maxIdle?: number; reset?: (server: S) => void } = {},
 ) {
+  const { maxIdle = MAX_IDLE_SERVERS, reset } = options;
   const idle = new Map<string, S[]>();
   return {
     acquire(key: string): S {
@@ -24,6 +25,7 @@ export function createServerPool<S>(
     release(key: string, server: S): void {
       const list = idle.get(key) ?? [];
       if (list.length >= maxIdle) return;
+      reset?.(server);
       list.push(server);
       idle.set(key, list);
     },

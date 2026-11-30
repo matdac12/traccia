@@ -181,6 +181,32 @@ export function applyProfile(server: McpServer, profile: McpProfile): void {
   });
 }
 
+/**
+ * Forgets what a served request left on a closed server, so it can be
+ * pooled: the SDK keeps the last `initialize`'s client info and capabilities
+ * (client-sized, and another client's) and any logging level. The fields are
+ * SDK internals; if clearing them does not empty the public getters, an SDK
+ * upgrade moved them and this throws rather than pool a server that leaks.
+ */
+export function clearClientState(server: McpServer): void {
+  const inner = server.server as unknown as {
+    _clientCapabilities?: unknown;
+    _clientVersion?: unknown;
+    _loggingLevels?: Map<unknown, unknown>;
+  };
+  inner._clientCapabilities = undefined;
+  inner._clientVersion = undefined;
+  inner._loggingLevels?.clear();
+  if (
+    server.server.getClientCapabilities() !== undefined ||
+    server.server.getClientVersion() !== undefined
+  ) {
+    throw new Error(
+      "MCP SDK client state not cleared (SDK internals changed?)",
+    );
+  }
+}
+
 function inProfile(
   profile: McpProfile,
   name: string,

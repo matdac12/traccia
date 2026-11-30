@@ -8,10 +8,13 @@ import { call, startMcp } from "./helpers/mcp-client.js";
 
 function pool(maxIdle = 2) {
   const built: string[] = [];
-  const p = createServerPool((key: string) => {
-    built.push(key);
-    return { key, n: built.length };
-  }, maxIdle);
+  const p = createServerPool(
+    (key: string) => {
+      built.push(key);
+      return { key, n: built.length };
+    },
+    { maxIdle },
+  );
   return { p, built };
 }
 
