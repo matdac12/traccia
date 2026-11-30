@@ -14,7 +14,12 @@ import {
   type Attachment,
   listIssueAttachments,
 } from "../../service/attachments.js";
-import { createCommentTx, pageIssueComments } from "../../service/comments.js";
+import {
+  type Comment,
+  createCommentTx,
+  listIssueComments,
+  pageIssueComments,
+} from "../../service/comments.js";
 import {
   type Issue,
   type IssueDetail,
@@ -602,12 +607,18 @@ export type CommentsPage = { limit?: number; cursor?: string };
 
 /**
  * One page of an issue's comments, counted back from the newest (by
- * `createdAt`, then id) and returned oldest first, with the total, read in
- * SQL. Replies carry `parentId`. The cursor holds the oldest comment
- * returned, so the next page is everything strictly older: new comments or
- * another limit never repeat or skip one.
+ * `createdAt`, then id) and returned oldest first, with the total. Replies
+ * carry `parentId`. The cursor holds the oldest comment returned, so the
+ * next page is everything strictly older: new comments or another limit
+ * never repeat or skip one.
+ *
+ * Read in SQL, whose byte order matches the original `localeCompare` order
+ * for the stamps and ids comments are stored with. A cursor in any other
+ * form (we never hand one out, but it was accepted) keeps the original
+ * in-memory paging, so it answers exactly as before.
  */
 function pageComments(db: Db, issueId: string, page: CommentsPage) {
+  const limit = page.limit ?? DEFAULT_COMMENTS;
   let before: { createdAt: string; id: string } | undefined;
   if (page.cursor) {
     const c = decodeCursor(page.cursor) as { t?: unknown; i?: unknown };
@@ -616,10 +627,10 @@ function pageComments(db: Db, issueId: string, page: CommentsPage) {
     }
     before = { createdAt: c.t, id: c.i };
   }
-  const { comments, total, more } = pageIssueComments(db, issueId, {
-    limit: page.limit ?? DEFAULT_COMMENTS,
-    before,
-  });
+  const { comments, total, more } =
+    !before || isCanonicalCursor(before)
+      ? pageIssueComments(db, issueId, { limit, before })
+      : pageCommentsInMemory(db, issueId, limit, before);
   const first = comments[0];
   return {
     comments,
@@ -628,6 +639,33 @@ function pageComments(db: Db, issueId: string, page: CommentsPage) {
       ? { nextCursor: encodeCursor({ t: first.createdAt, i: first.id }) }
       : {}),
   };
+}
+
+/** A stamp as `nowIso` writes it and an upper-case ULID: what our cursors hold. */
+function isCanonicalCursor(c: { createdAt: string; id: string }): boolean {
+  return (
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(c.createdAt) &&
+    /^[0-9A-HJKMNP-TV-Z]{26}$/.test(c.id)
+  );
+}
+
+/** The original paging, for cursors not in canonical form. */
+function pageCommentsInMemory(
+  db: Db,
+  issueId: string,
+  limit: number,
+  before: { createdAt: string; id: string },
+) {
+  const key = (c: { createdAt: string; id: string }) =>
+    `${c.createdAt} ${c.id}`;
+  const all = listIssueComments(db, issueId).flatMap(
+    ({ replies, ...top }): Comment[] => [top, ...replies],
+  );
+  const oldestFirst = all.sort((a, b) => key(a).localeCompare(key(b)));
+  const cut = key(before);
+  const older = oldestFirst.filter((x) => key(x).localeCompare(cut) < 0);
+  const comments = older.slice(Math.max(older.length - limit, 0));
+  return { comments, total: all.length, more: older.length > comments.length };
 }
 
 /**
