@@ -44,6 +44,39 @@ describe("HTTP compression", () => {
     expect(JSON.parse(await res.text()).result.tools.length).toBeGreaterThan(0);
   });
 
+  it("sends bodies under 1 KB uncompressed", async () => {
+    const { t } = setup();
+    const res = await t.app.request("/healthz", {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    expect(res.headers.get("Content-Encoding")).toBeNull();
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("a 304 repeats the Vary and ETag of its 200", async () => {
+    const { t } = setup();
+    const { token } = createToken(t.db, { name: "you", actor: "you" });
+    const get = (headers: Record<string, string> = {}) =>
+      t.app.request("/v1/todos?state=open", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Accept-Encoding": "gzip",
+          ...headers,
+        },
+      });
+    const ok = await get();
+    expect(ok.status).toBe(200);
+    const etag = ok.headers.get("ETag");
+    expect(etag).toBeTruthy();
+    expect(ok.headers.get("Vary")).toMatch(/accept-encoding/i);
+    const again = await get({ "If-None-Match": etag ?? "" });
+    expect(again.status).toBe(304);
+    expect(again.headers.get("Vary")).toMatch(/accept-encoding/i);
+    expect(again.headers.get("ETag")?.replace(/^W\//, "")).toBe(
+      etag?.replace(/^W\//, ""),
+    );
+  });
+
   it("gzips REST JSON too", async () => {
     const { t, token } = setup();
     const services = createServices({

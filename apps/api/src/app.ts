@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { compress } from "hono/compress";
 import { requireAuth } from "./auth/middleware.js";
 import { createOAuthMetadataRoutes } from "./auth/oauth-metadata.js";
@@ -36,8 +36,12 @@ export function createApp(
   const app = new Hono<AppEnv>();
   // gzip/deflate for clients that ask (Accept-Encoding): JSON and text
   // bodies over 1 KB, never event streams, partial (206) or no-transform
-  // responses, or already-compressed media.
+  // responses, or already-compressed media. Every response says it varies
+  // by Accept-Encoding (a 304 must repeat its 200's Vary), and in-memory
+  // bodies get a Content-Length so compress can skip the small ones.
+  app.use(varyOnAcceptEncoding);
   app.use(compress());
+  app.use(lengthOfInMemoryBodies);
   app.use(requestContext(container));
   app.onError(errorHandler);
   app.notFound(notFoundHandler);
@@ -92,3 +96,35 @@ export function createApp(
 }
 
 export type App = ReturnType<typeof createApp>;
+
+/** Adds `Accept-Encoding` to every response's Vary, 304s included. */
+const varyOnAcceptEncoding: MiddlewareHandler = async (c, next) => {
+  await next();
+  const vary = c.res.headers.get("Vary");
+  if (vary === "*" || (vary && /(^|,)\s*accept-encoding\s*(,|$)/i.test(vary)))
+    return;
+  c.res.headers.set(
+    "Vary",
+    vary ? `${vary}, Accept-Encoding` : "Accept-Encoding",
+  );
+};
+
+/**
+ * Sets Content-Length on handler-built JSON and plain-text bodies (always in
+ * memory), which compress needs to apply its 1 KB threshold. Streams from
+ * storage set their own length; event streams are left alone.
+ */
+const lengthOfInMemoryBodies: MiddlewareHandler = async (c, next) => {
+  await next();
+  const res = c.res;
+  const type = res.headers.get("Content-Type") ?? "";
+  if (
+    !res.body ||
+    res.headers.has("Content-Length") ||
+    !/^(application\/json|text\/plain)\b/i.test(type)
+  )
+    return;
+  const body = await res.arrayBuffer();
+  c.res = new Response(body, res);
+  c.res.headers.set("Content-Length", String(body.byteLength));
+};
