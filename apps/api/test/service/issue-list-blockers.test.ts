@@ -27,7 +27,6 @@ describe("issue list unresolved blockers", () => {
         identifier: "WRK-2",
         title: "Blocked",
         status: "todo",
-        priority: 0,
         project: "WRK",
         updatedAt: row.updatedAt,
         blockedBy: ["WRK-1"],
