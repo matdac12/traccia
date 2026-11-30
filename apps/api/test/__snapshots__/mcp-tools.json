@@ -853,7 +853,8 @@
             "required": [
               "oldText",
               "newText"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         "status": {

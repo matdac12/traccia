@@ -29,12 +29,17 @@ export function compactObject<T extends Record<string, unknown>>(
 
 const SNIPPET_CHARS = 100;
 
-/** First line-collapsed chunk of a description, for list views. */
+/**
+ * First line-collapsed chunk of a description, for list views. The cut never
+ * splits a surrogate pair (an emoji straddling it is left out whole).
+ */
 export function descriptionSnippet(description: string): string {
   const flat = description.replace(/\s+/g, " ").trim();
-  return flat.length > SNIPPET_CHARS
-    ? `${flat.slice(0, SNIPPET_CHARS).trimEnd()}…`
-    : flat;
+  if (flat.length <= SNIPPET_CHARS) return flat;
+  const last = flat.charCodeAt(SNIPPET_CHARS - 1);
+  const cut =
+    last >= 0xd800 && last <= 0xdbff ? SNIPPET_CHARS - 1 : SNIPPET_CHARS;
+  return `${flat.slice(0, cut).trimEnd()}…`;
 }
 
 /** Human-readable references for a batch of issues, loaded with a handful of queries. */

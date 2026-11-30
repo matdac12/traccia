@@ -239,7 +239,7 @@ Memories remain strictly **project-scoped** (ADR 0014).
 
 - Input schema (`packages/shared/src/mcp-tool-schemas.ts` & `apps/api/src/mcp/tools/projects.ts`):
   - Add `include: z.array(z.enum(["milestones", "memories", "documents"])).optional().describe("Default: milestones, memories, documents.")`.
-  - Keep `includeMilestones: z.boolean().optional()` for backwards compatibility:
+  - Keep `includeMilestones: z.boolean().optional()` for backwards compatibility (later removed from MCP; see "Polish pass" below):
     - When `include` is provided, it wins.
     - When `include` is omitted, default is `["milestones", "memories", "documents"]`, minus `"milestones"` if `includeMilestones === false`.
 - Output:
@@ -293,12 +293,12 @@ Result: 32 → 23 tools. `tools/list` bytes per profile: `full` 25,058 → 21,09
 
 A later audit found tools silently dropping misnamed arguments and bytes spent on fields that carry nothing. Again MCP only, except compression:
 
-- **Unknown arguments are refused.** Every tool input is strict: `save_issue` with `parent` or `state`, or `save_comment` with `issue`, fails and names the field to use (`parentId`, `status`, `issueId`); any other unknown key fails with the tool's argument list. Nothing changes on a refusal. `tools/list` does not advertise it (no `additionalProperties`).
+- **Unknown arguments are refused.** Every tool input is strict: `save_issue` with `parent` or `state`, or `save_comment` with `issue`, fails and names the field to use (`parentId`, `status`, `issueId`); any other unknown key fails with the tool's argument list, as does one inside a `descriptionEdits` or `batch_create_issues` item. Nothing changes on a refusal. `tools/list` does not advertise it (no `additionalProperties`).
 - **Leaner `tools/list`**: no per-tool `$schema`, no `±9007199254740991` integer bounds, no deprecated `get_project.includeMilestones` (now refused; use `include`), a shorter status help.
 - **Per-profile instructions**: `readonly` hears about no write tool and gets no actor line; `worker` hears nothing of `delete`, `restore` or purging. An unknown label names `save_issue_label` only on `full`.
-- **Leaner reads**: `get_issue` drops empty relation lists (and `relations` when all are empty), a comment's `updatedAt` until it is edited, and `priority` 0 (also in `list_issues`); `children` are `{ identifier, title, status, priority? }`. `get_project` milestones no longer repeat the project. Memories and documents drop the legacy `projectId`; `list_memories` omits an empty `bodySnippet`. `delete` and `restore` `counts` keep only non-zero kinds.
+- **Leaner reads**: `get_issue` drops empty relation lists (and `relations` when all are empty), a comment's `updatedAt` while it equals `createdAt`, and `priority` 0 (also in `list_issues`); `children` are `{ identifier, title, status, priority? }`. `get_project` milestones no longer repeat the project. Memories and documents drop the legacy `projectId`; `list_memories` omits an empty `bodySnippet`. `delete` and `restore` `counts` keep only non-zero kinds.
 - **`list_issues` pages 25 by default** (REST stays 50), with 100-character snippets (was 160).
 - **`get_memory` reads many**: `ids` (up to 20) with `get_issue`'s `{ items, notFound? }` rules.
 - **HTTP compression** for the whole API: JSON and text responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding` (event streams and range responses are not).
 
-Result: `tools/list` bytes per profile: `full` 21,092 → 19,719, `worker` 17,746 → 16,633, `readonly` 8,925 → 8,371 (gzip on the wire: `full` 4,164). On a parent issue with 4 children, 5 comments and one blocker, a default `get_issue` answer went from 3,019 to 1,835 bytes; a default `list_issues` page on realistic issues from 17,880 bytes (50 items) to 7,819 (25 items).
+Result: `tools/list` bytes per profile: `full` 21,092 → 19,748, `worker` 17,746 → 16,662, `readonly` 8,925 → 8,371 (gzip on the wire: `full` 4,164). On a parent issue with 4 children, 5 comments and one blocker, a default `get_issue` answer went from 3,019 to 1,835 bytes; a default `list_issues` page on realistic issues from 17,880 bytes (50 items) to 7,819 (25 items).

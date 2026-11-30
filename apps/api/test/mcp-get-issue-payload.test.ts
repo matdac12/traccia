@@ -75,7 +75,7 @@ describe("get_issue payload", () => {
     ]);
   });
 
-  it("omits a comment's updatedAt until it is edited", async () => {
+  it("omits a comment's updatedAt while it equals createdAt", async () => {
     const agent = await setup();
     await call(agent, "save_issue", { project: "ALP", title: "T" });
     const first = await call(agent, "save_comment", {

@@ -78,6 +78,19 @@ describe("strict tool input", () => {
     expect(res.text).not.toContain("use 'status'");
   });
 
+  it("refuses an unknown key inside a descriptionEdits item", async () => {
+    const agent = await setup();
+    await call(agent, "save_issue", { id: "ALP-1", description: "a a" });
+    const res = await call(agent, "save_issue", {
+      id: "ALP-1",
+      descriptionEdits: [{ oldText: "a", newText: "b", replaceAll: true }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("replaceAll");
+    const after = await call(agent, "get_issue", { id: "ALP-1" });
+    expect(after.data.description).toBe("a a");
+  });
+
   it("every tool refuses an unknown field", async () => {
     const agent = await setup();
     const { tools } = await agent.listTools();

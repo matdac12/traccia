@@ -57,6 +57,16 @@ describe("get_memory with ids", () => {
     expect(res.data).not.toHaveProperty("notFound");
   });
 
+  it("matches a lower-case id in the id form too", async () => {
+    const { agent, save } = await setup();
+    const a = await save("A");
+    const res = await call(agent, "get_memory", { id: a.toLowerCase() });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.data.id).toBe(a);
+    const missing = await call(agent, "get_memory", { id: "nope" });
+    expect(missing.text).toContain('Memory "nope" not found');
+  });
+
   it("needs exactly one of id or ids", async () => {
     const { agent, save } = await setup();
     const a = await save("A");

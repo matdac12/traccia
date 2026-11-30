@@ -91,32 +91,42 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
           `Pass exactly one of 'id' or 'ids': id reads one memory, ids up to ${MAX_BATCH_GET}.`,
         );
       }
-      if (id !== undefined) return present(memories.get(id));
+      if (id !== undefined) {
+        // Not found either way: the original id's error.
+        return present(findAnyCase(id) ?? memories.get(id));
+      }
       return readMemories(ids ?? []);
     },
   );
 
+  /** The memory, or undefined if `ref` names no live memory. */
+  function find(ref: string): Memory | undefined {
+    try {
+      return memories.get(ref);
+    } catch (err) {
+      if (err instanceof ServiceError && err.code === "not_found") {
+        return undefined;
+      }
+      throw err;
+    }
+  }
+
+  /** Ids are upper-case ULIDs: a lower-case one is retried upper-cased. */
+  function findAnyCase(ref: string): Memory | undefined {
+    const upper = ref.toUpperCase();
+    return find(ref) ?? (upper === ref ? undefined : find(upper));
+  }
+
   /** The `ids` form: found memories in first-seen order, each once. */
   function readMemories(ids: string[]) {
-    const find = (ref: string): Memory | undefined => {
-      try {
-        return memories.get(ref);
-      } catch (err) {
-        if (err instanceof ServiceError && err.code === "not_found") {
-          return undefined;
-        }
-        throw err;
-      }
-    };
     const seen = new Set<string>();
     const items: Record<string, unknown>[] = [];
     const notFound: string[] = [];
     for (const ref of ids) {
-      // Ids are upper-case ULIDs: a lower-case one is retried upper-cased.
       const key = ref.toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      const memory = find(ref) ?? (key === ref ? undefined : find(key));
+      const memory = findAnyCase(ref);
       if (memory) items.push(present(memory));
       else notFound.push(ref);
     }

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { descriptionSnippet } from "../src/mcp/tools/present.js";
 import { call, startMcp } from "./helpers/mcp-client.js";
 
 // Small payload and wording fixes from the TRC-212 audit: no field repeats
@@ -103,6 +104,17 @@ describe("unknown label hint", () => {
     const worker = await app.connect("agent", "?profile=worker");
     const { tools } = await worker.listTools();
     expect(JSON.stringify(tools)).not.toContain("save_issue_label");
+  });
+});
+
+describe("descriptionSnippet", () => {
+  it("never splits an emoji at the 100-character cut", () => {
+    // 99 chars then an emoji (2 UTF-16 units straddling the cut).
+    const snippet = descriptionSnippet(`${"x".repeat(99)}😀 and more text`);
+    expect(snippet).toBe(`${"x".repeat(99)}…`);
+    expect(descriptionSnippet(`${"x".repeat(98)}😀 tail`)).toBe(
+      `${"x".repeat(98)}😀…`,
+    );
   });
 });
 
