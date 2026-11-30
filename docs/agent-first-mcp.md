@@ -288,3 +288,17 @@ Usage data after P13 showed that a handful of tools carry almost all calls, seve
 - **`get_project` gives rules only for unfinished milestones**: a milestone with at least one non-canceled issue, all of them done, appears as name and progress, without `description` or `targetDate`; `list_milestones` still returns every milestone in full. On 15 finished and 2 open milestones with long rules, the briefing went from about 21 KB to about 4 KB.
 
 Result: 32 → 23 tools. `tools/list` bytes per profile: `full` 25,058 → 21,092 (23 tools), `worker` 18,838 → 17,746 (18), `readonly` 10,017 → 8,925 (11), including 27 bytes per profile for the `get_project` milestone rule. On an issue with 172 comments, a default `get_issue` answer went from about 75 KB to under 3 KB. The tool-list snapshot and per-profile budgets in `apps/api/test/mcp-tool-list.test.ts` record each step.
+
+### Polish pass
+
+A later audit found tools silently dropping misnamed arguments and bytes spent on fields that carry nothing. Again MCP only, except compression:
+
+- **Unknown arguments are refused.** Every tool input is strict: `save_issue` with `parent` or `state`, or `save_comment` with `issue`, fails and names the field to use (`parentId`, `status`, `issueId`); any other unknown key fails with the tool's argument list. Nothing changes on a refusal. `tools/list` does not advertise it (no `additionalProperties`).
+- **Leaner `tools/list`**: no per-tool `$schema`, no `±9007199254740991` integer bounds, no deprecated `get_project.includeMilestones` (now refused; use `include`), a shorter status help.
+- **Per-profile instructions**: `readonly` hears about no write tool and gets no actor line; `worker` hears nothing of `delete`, `restore` or purging. An unknown label names `save_issue_label` only on `full`.
+- **Leaner reads**: `get_issue` drops empty relation lists (and `relations` when all are empty), a comment's `updatedAt` until it is edited, and `priority` 0 (also in `list_issues`); `children` are `{ identifier, title, status, priority? }`. `get_project` milestones no longer repeat the project. Memories and documents drop the legacy `projectId`; `list_memories` omits an empty `bodySnippet`. `delete` and `restore` `counts` keep only non-zero kinds.
+- **`list_issues` pages 25 by default** (REST stays 50), with 100-character snippets (was 160).
+- **`get_memory` reads many**: `ids` (up to 20) with `get_issue`'s `{ items, notFound? }` rules.
+- **HTTP compression** for the whole API: JSON and text responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding` (event streams and range responses are not).
+
+Result: `tools/list` bytes per profile: `full` 21,092 → 19,719, `worker` 17,746 → 16,633, `readonly` 8,925 → 8,371 (gzip on the wire: `full` 4,164). On a parent issue with 4 children, 5 comments and one blocker, a default `get_issue` answer went from 3,019 to 1,835 bytes; a default `list_issues` page on realistic issues from 17,880 bytes (50 items) to 7,819 (25 items).

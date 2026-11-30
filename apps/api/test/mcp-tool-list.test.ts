@@ -55,7 +55,8 @@ const SPEC_TOOLS = [
  * comment paging, 21927 -> 21530; `get_issues` merged into get_issue `ids`,
  * 21530 -> 21065; TRC-211 get_project names its milestone rule, 21065 -> 21092;
  * TRC-212 lowered it: no per-tool `$schema` or safe-integer bounds, no
- * get_project `includeMilestones`, a shorter status help, 21092 -> 19502).
+ * get_project `includeMilestones`, a shorter status help, 21092 -> 19502;
+ * then list_issues' "Default 25." and get_memory `ids`, 19502 -> 19719).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
@@ -64,12 +65,13 @@ const SPEC_TOOLS = [
  * readonly 10017 -> 9760; `list_comments` removed: worker 18581 -> 18184,
  * readonly 9760 -> 9363; `get_issues` merged: worker 18184 -> 17719,
  * readonly 9363 -> 8898. TRC-211: worker 17719 -> 17746, readonly 8898 -> 8925.
- * TRC-212 (same trims as full): worker 17746 -> 16416, readonly 8925 -> 8155.
+ * TRC-212 (same steps as full): worker 17746 -> 16416 -> 16633, readonly
+ * 8925 -> 8155 -> 8371.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 19502,
-  worker: 16416,
-  readonly: 8155,
+  full: 19719,
+  worker: 16633,
+  readonly: 8371,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
