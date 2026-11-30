@@ -26,8 +26,8 @@ it("documents every tool with its arguments", async () => {
 it("documents the profiles with their real tool counts", async () => {
   const doc = await generateToolDocs();
   expect(doc).toContain("`/mcp?profile=full`");
-  expect(doc).toContain("`worker` (21 tools)");
-  expect(doc).toContain("`readonly` (14 tools)");
+  expect(doc).toContain("`worker` (20 tools)");
+  expect(doc).toContain("`readonly` (13 tools)");
 });
 
 it("lists the tools worker leaves out, from the real profiles", async () => {

@@ -1297,19 +1297,5 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
-  },
-  {
-    "name": "whoami",
-    "description": "The actor ('agent' or 'you') and token name this connection writes as.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {}
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
   }
 ]

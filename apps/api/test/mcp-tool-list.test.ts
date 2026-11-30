@@ -39,12 +39,6 @@ const SPEC_TOOLS = [
 ];
 
 /**
- * Plumbing tool kept on purpose, outside the A.8 count (TRC-23): the
- * cheapest way to confirm a token works and which actor it writes as.
- */
-const WHOAMI = "whoami";
-
-/**
  * Size of the `tools/list` HTTP response in bytes, paid in every agent's
  * context. Measured by POSTing initialize then tools/list to /mcp. The
  * budget is the measured size plus ~3% margin; raise it deliberately in the
@@ -56,17 +50,19 @@ const WHOAMI = "whoami";
  * TRC-202 added batch_create_issues and get_issues, 21890 -> 24371;
  * TRC-203 added get_project `include` and the briefing description, 24371 -> 24658;
  * TRC-207 added save_issue `descriptionEdits`, 24658 -> 25058;
- * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184).
+ * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184;
+ * `whoami` removed, 22184 -> 21927).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
  * the exact tool sets are pinned in mcp-profiles.test.ts. TRC-207: worker
- * 18438 -> 18838.
+ * 18438 -> 18838. TRC-209 (`whoami` removed): worker 18838 -> 18581,
+ * readonly 10017 -> 9760.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 22184,
-  worker: 18838,
-  readonly: 10017,
+  full: 21927,
+  worker: 18581,
+  readonly: 9760,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
@@ -97,9 +93,9 @@ async function listTools() {
 }
 
 describe("MCP tool list", () => {
-  it("registers exactly the A.8 tools plus whoami", async () => {
+  it("registers exactly the lean A.8 tools (no whoami)", async () => {
     const names = (await listTools()).map((t) => t.name);
-    expect(names).toEqual([...SPEC_TOOLS, WHOAMI].sort());
+    expect(names).toEqual([...SPEC_TOOLS].sort());
     // Deliberately absent: Linear's teams/users/cycles tools and any label delete.
     expect(names.filter((n) => /team|user|cycle/.test(n))).toEqual([]);
     expect(names).not.toContain("delete_issue_label");
@@ -112,8 +108,8 @@ describe("MCP tool list", () => {
     );
   });
 
-  it("registers 26 tools in total", async () => {
-    expect(await listTools()).toHaveLength(26);
+  it("registers 25 tools in total", async () => {
+    expect(await listTools()).toHaveLength(25);
   });
 
   it.each(Object.entries(SIZE_BASELINE_BYTES))(

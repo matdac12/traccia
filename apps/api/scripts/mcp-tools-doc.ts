@@ -12,7 +12,6 @@ import { createTestDb } from "../test/helpers/test-db.js";
 
 /** What a successful call returns. Tools declare no output schema, so this is written by hand. */
 export const RETURNS: Record<string, string> = {
-  whoami: "`{ actor, tokenName }`",
   list_issues:
     "`{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker.",
   get_issue:

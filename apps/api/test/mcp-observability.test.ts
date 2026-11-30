@@ -39,13 +39,15 @@ afterEach(() => {
 describe("MCP observability", () => {
   it("logs method, tool name and handler time, and sets Server-Timing", async () => {
     last = setup();
-    const res = await last.post(call(1, "whoami"));
+    const res = await last.post(call(1, "list_projects"));
     expect(res.status).toBe(200);
     expect(res.headers.get("server-timing")).toMatch(
-      /^mcp;dur=\d+\.\d;desc="tools\/call whoami"$/,
+      /^mcp;dur=\d+\.\d;desc="tools\/call list_projects"$/,
     );
     const [line] = last.requestLines();
-    expect(line.mcpCalls).toEqual([{ method: "tools/call", tool: "whoami" }]);
+    expect(line.mcpCalls).toEqual([
+      { method: "tools/call", tool: "list_projects" },
+    ]);
     expect(line.mcpCount).toBe(1);
     expect(typeof line.mcpMs).toBe("number");
     expect(line.ms).toBeGreaterThanOrEqual(0);
@@ -65,7 +67,9 @@ describe("MCP observability", () => {
 
   it("bounds the log line for a batch", async () => {
     last = setup();
-    const batch = Array.from({ length: 30 }, (_, i) => call(i + 1, "whoami"));
+    const batch = Array.from({ length: 30 }, (_, i) =>
+      call(i + 1, "list_projects"),
+    );
     const res = await last.post(batch);
     expect(res.status).toBe(200);
     const [line] = last.requestLines();
@@ -115,13 +119,13 @@ describe("MCP observability", () => {
 
   it("never logs arguments, bodies or tokens", async () => {
     last = setup();
-    await last.post(call(1, "whoami", { secret: SECRET }));
+    await last.post(call(1, "list_projects", { secret: SECRET }));
     await last.post(
       call(2, "save_issue", { title: SECRET, description: SECRET }),
     );
     await last.post(call(3, "no_such_tool", { x: SECRET }));
     await last.post(
-      { ...call(4, "whoami", { x: SECRET }), jsonrpc: "1.0" },
+      { ...call(4, "list_projects", { x: SECRET }), jsonrpc: "1.0" },
       { "mcp-protocol-version": "1999-01-01" },
     );
     const all = last.logs.join("\n");

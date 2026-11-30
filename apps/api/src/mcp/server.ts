@@ -3,7 +3,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { AppContainer } from "../rest/env.js";
-import { runTool, toolResult } from "./errors.js";
 import {
   type AttachmentToolDeps,
   registerAttachmentTools,
@@ -11,7 +10,6 @@ import {
 import { registerCommentTools } from "./tools/comments.js";
 import { registerDeleteTool } from "./tools/delete.js";
 import { registerDocumentTools } from "./tools/documents.js";
-import { READ_ONLY } from "./tools/helpers.js";
 import { registerIssueTools } from "./tools/issues.js";
 import { registerIssueBatchTools } from "./tools/issues-batch.js";
 import { registerLabelTools } from "./tools/labels.js";
@@ -30,17 +28,22 @@ export type McpContext = {
 /**
  * Returned on `initialize`. At most 1,500 characters; the first 512 stand on
  * their own (clients may cut there) and carry the highest-signal guidance.
+ * Names the token's actor, which is what `whoami` used to report.
  */
-export const MCP_SERVER_INSTRUCTIONS = [
-  'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many via get_issues. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
-  "",
-  "More:",
-  "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text. Page with nextCursor.",
-  "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
-  "- Writes are attributed to this token's actor (whoami).",
-  "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
-  "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
-].join("\n");
+export const mcpServerInstructions = (actor: Actor) =>
+  [
+    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true. save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys); read many via get_issues. Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues; deletes are soft (restore undoes them).',
+    "",
+    "More:",
+    "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text. Page with nextCursor.",
+    "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits.",
+    `- Writes are attributed to: ${actor}.`,
+    "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment.",
+    "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
+  ].join("\n");
+
+/** The instructions an `agent` token gets (the common case). */
+export const MCP_SERVER_INSTRUCTIONS = mcpServerInstructions("agent");
 
 /** Static tool sets selected by `POST /mcp?profile=` (spec §2.3). */
 export const MCP_PROFILES = ["full", "worker", "readonly"] as const;
@@ -66,9 +69,6 @@ export function isMcpProfile(value: string): value is McpProfile {
  * the service layer and take the actor from `ctx`, never from tool input.
  * `profile` narrows the registered tools; a tool outside it is unknown to
  * the SDK, so calling it fails like any unknown tool.
- *
- * `whoami` is kept deliberately: it is the cheapest way for an agent (or a
- * smoke test) to confirm its token works and which actor its writes get.
  */
 export function createMcpServer(
   ctx: McpContext,
@@ -77,25 +77,7 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: "traccia", version: pkg.version },
-    { instructions: MCP_SERVER_INSTRUCTIONS },
-  );
-
-  server.registerTool(
-    "whoami",
-    {
-      description:
-        "The actor ('agent' or 'you') and token name this connection writes as.",
-      annotations: READ_ONLY,
-    },
-    () =>
-      runTool(
-        () => toolResult({ actor: ctx.actor, tokenName: ctx.tokenName }),
-        (err) =>
-          ctx.container.logger.error("mcp tool failed", {
-            tool: "whoami",
-            err,
-          }),
-      ),
+    { instructions: mcpServerInstructions(ctx.actor) },
   );
 
   registerIssueTools(server, ctx);

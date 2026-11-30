@@ -3,7 +3,10 @@ import { serve } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { MCP_SERVER_INSTRUCTIONS } from "../src/mcp/server.js";
+import {
+  MCP_SERVER_INSTRUCTIONS,
+  mcpServerInstructions,
+} from "../src/mcp/server.js";
 import { createToken } from "../src/service/tokens.js";
 import { createTestApp } from "./helpers/test-app.js";
 
@@ -24,7 +27,6 @@ const DELETE = { ...CREATE, destructiveHint: true };
 
 /** Spec §2.1: every registered tool. */
 const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
-  whoami: READ,
   list_issues: READ,
   get_issue: READ,
   get_issues: READ,
@@ -53,7 +55,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
 };
 
 /**
- * Spec §2.3 `readonly`: the 14 tools with `readOnlyHint: true`. The server
+ * Spec §2.3 `readonly`: the 13 tools with `readOnlyHint: true`. The server
  * admits every such tool on its own; spelling the list out makes a new read
  * tool fail these tests until it is added here on purpose.
  */
@@ -71,10 +73,9 @@ const READONLY_TOOLS = [
   "list_memories",
   "list_milestones",
   "list_projects",
-  "whoami",
 ];
 
-/** Spec §2.3 `worker`: the 14 readonly tools plus the 7 everyday writes. */
+/** Spec §2.3 `worker`: the 13 readonly tools plus the 7 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "batch_create_issues",
@@ -131,13 +132,19 @@ describe("MCP tool annotations", () => {
 });
 
 describe("MCP server instructions", () => {
-  it("returns the instructions on initialize", async () => {
+  it("returns the instructions on initialize, naming the token's actor", async () => {
     const c = await connect();
-    expect(c.getInstructions()).toBe(MCP_SERVER_INSTRUCTIONS);
+    expect(c.getInstructions()).toBe(mcpServerInstructions("agent"));
+    expect(c.getInstructions()).toContain("Writes are attributed to: agent.");
   });
 
   it("stays within 1,500 characters", () => {
     expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+    expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);
+  });
+
+  it("no longer points at whoami", () => {
+    expect(mcpServerInstructions("agent")).not.toContain("whoami");
   });
 
   it("points partial description changes at descriptionEdits", () => {
@@ -186,7 +193,7 @@ describe("MCP profiles", () => {
   it("serves only read-only tools for profile=readonly", async () => {
     const names = await toolNames(await connect("?profile=readonly"));
     expect([...names].sort()).toEqual(READONLY_TOOLS);
-    expect(names).toHaveLength(14);
+    expect(names).toHaveLength(13);
   });
 
   it("serves exactly the tools annotated read-only for profile=readonly", () => {
@@ -199,7 +206,7 @@ describe("MCP profiles", () => {
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
-    expect(names).toHaveLength(21);
+    expect(names).toHaveLength(20);
   });
 
   it("keeps the full registration order within a profile", async () => {
