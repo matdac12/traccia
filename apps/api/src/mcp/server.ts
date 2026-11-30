@@ -1,8 +1,13 @@
 import type { Actor } from "@traccia/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Tool, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ListToolsRequestSchema,
+  type Tool,
+  type ToolAnnotations,
+} from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { AppContainer } from "../rest/env.js";
+import type { Services } from "../service/index.js";
 import { strictInput, trimInputSchema } from "./schema.js";
 import {
   type AttachmentToolDeps,
@@ -18,12 +23,14 @@ import { registerMemoryTools } from "./tools/memories.js";
 import { registerMilestoneTools } from "./tools/milestones.js";
 import { registerProjectTools } from "./tools/projects.js";
 import { registerRestoreTool } from "./tools/restore.js";
+import { buildMcpServices } from "./tools/services.js";
 
 /** The caller, resolved by the auth middleware before the transport runs. */
 export type McpContext = {
   container: AppContainer;
   actor: Actor;
-  tokenName: string;
+  /** Built once per route; `createMcpServer` builds them when absent. */
+  services?: Services;
   /** Set by `createMcpServer`; error hints name only tools it serves. */
   profile?: McpProfile;
 };
@@ -101,7 +108,13 @@ export function createMcpServer(
   deps: { attachments: AttachmentToolDeps },
   profile: McpProfile = "full",
 ): McpServer {
-  const ctx: McpContext = { ...caller, profile };
+  const ctx: McpContext = {
+    ...caller,
+    profile,
+    services:
+      caller.services ??
+      buildMcpServices(caller.container, deps.attachments.storage),
+  };
   const server = new McpServer(
     { name: "traccia", version: pkg.version },
     { instructions: mcpServerInstructions(ctx.actor, profile) },
@@ -153,10 +166,17 @@ export function applyProfile(server: McpServer, profile: McpProfile): void {
     tool.inputSchema = strictInput(tool.inputSchema);
   }
   // `tools/list` is paid in every agent's context: drop what carries no
-  // information for an agent (see `trimInputSchema`).
+  // information for an agent (see `trimInputSchema`). The tools never change
+  // after this point, so the converted list is built once per server; a
+  // malformed request still goes to the SDK handler for its usual error.
+  let listed: { tools: Tool[] } | undefined;
   handlers.set("tools/list", async (...args) => {
+    if (listed && ListToolsRequestSchema.safeParse(args[0]).success) {
+      return listed;
+    }
     const result = (await list(...args)) as { tools: Tool[] };
     for (const tool of result.tools) trimInputSchema(tool.inputSchema);
+    listed = result;
     return result;
   });
 }

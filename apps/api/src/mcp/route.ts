@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Actor } from "@traccia/shared";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -14,11 +15,20 @@ import {
   readErrorDetail,
   serverTiming,
 } from "./observe.js";
-import { createMcpServer, isMcpProfile, MCP_PROFILES } from "./server.js";
+import {
+  createMcpServer,
+  isMcpProfile,
+  MCP_PROFILES,
+  type McpProfile,
+} from "./server.js";
+import { createServerPool } from "./server-pool.js";
+import { buildMcpServices } from "./tools/services.js";
 import { createSourceFetcher, type SourceFetcher } from "./ssrf-fetch.js";
 
 /** Room for the JSON-RPC envelope around a base64 upload. */
 const ENVELOPE_BYTES = 64 * 1024;
+
+const poolKey = (actor: Actor, profile: McpProfile) => `${actor}:${profile}`;
 
 /** Largest request body: the base64 form of the upload cap plus the envelope. */
 export function mcpBodyLimit(maxMcpUploadBytes: number): number {
@@ -26,8 +36,9 @@ export function mcpBodyLimit(maxMcpUploadBytes: number): number {
 }
 
 /**
- * `POST /mcp`: stateless Streamable HTTP. Every request gets a fresh server
- * and transport, and replies with plain JSON (no SSE). GET and DELETE are
+ * `POST /mcp`: stateless Streamable HTTP. Every request gets a fresh
+ * transport and a server of its own (an idle pooled one or a new build), and
+ * replies with plain JSON (no SSE). GET and DELETE are
  * 405 because there is no stream to open and no session to end.
  * `?profile=full|worker|readonly` picks a static tool set (default `full`).
  */
@@ -45,6 +56,17 @@ export function createMcpRoute(
       createSourceFetcher({ extraPorts: config.sourceUrlExtraPorts }),
   };
   const maxBytes = mcpBodyLimit(config.maxMcpUploadBytes);
+  // A server depends only on the actor and the profile, so built ones are
+  // reused (building every tool costs about a millisecond per request).
+  const services = buildMcpServices(container, attachments.storage);
+  const servers = createServerPool((key) => {
+    const [actor, profile] = key.split(":") as [Actor, McpProfile];
+    return createMcpServer(
+      { container, actor, services },
+      { attachments },
+      profile,
+    );
+  });
   const mcp = new Hono<AppEnv>();
 
   mcp.on(["GET", "DELETE"], "/", (c) => c.body(null, 405, { Allow: "POST" }));
@@ -123,15 +145,8 @@ export function createMcpRoute(
         ? { count: 0, calls: [] }
         : describeCalls(parsed);
       const started = performance.now();
-      const server = createMcpServer(
-        {
-          container,
-          actor: c.get("actor"),
-          tokenName: c.get("tokenName"),
-        },
-        { attachments },
-        profile,
-      );
+      const key = poolKey(c.get("actor"), profile);
+      const server = servers.acquire(key);
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -148,8 +163,10 @@ export function createMcpRoute(
           : c.req.raw,
         parseFailed ? undefined : { parsedBody: parsed },
       );
-      // Stateless: nothing outlives the request.
-      void server.close();
+      // Stateless: the server keeps no session; once closed it may serve
+      // the next request with the same actor and profile.
+      await server.close();
+      servers.release(key, server);
       const ms = performance.now() - started;
       c.set("logFields", {
         mcpCalls: calls,
