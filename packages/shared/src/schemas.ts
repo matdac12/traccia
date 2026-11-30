@@ -169,9 +169,26 @@ export const createIssueInputSchema = z.object({
 });
 export type CreateIssueInput = z.input<typeof createIssueInputSchema>;
 
+/**
+ * Exact-text edits applied in order to the stored description; each `oldText`
+ * must match exactly once in the text left by the earlier edits.
+ */
+export const descriptionEditsSchema = z
+  .array(
+    z.object({
+      oldText: z.string().min(1, "must not be empty"),
+      newText: z.string(),
+    }),
+  )
+  .min(1)
+  .max(20);
+export type DescriptionEdit = z.infer<typeof descriptionEditsSchema>[number];
+
 export const updateIssueInputSchema = z.object({
   title: issueTitleSchema.optional(),
   description: z.string().optional(),
+  /** Partial description edits; never together with `description`. */
+  descriptionEdits: descriptionEditsSchema.optional(),
   status: issueStatusSchema.optional(),
   priority: prioritySchema.optional(),
   estimate: estimateSchema.nullable().optional(),

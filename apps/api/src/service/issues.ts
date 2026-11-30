@@ -3,6 +3,7 @@ import {
   type Actor,
   type CreateIssueInput,
   createIssueInputSchema,
+  type DescriptionEdit,
   type IssueInclude,
   type IssueStatus,
   ServiceError,
@@ -181,6 +182,42 @@ function insertIssueTx(
   return issue;
 }
 
+/**
+ * Applies `edits` in order to `text`. Each `oldText` must occur exactly once
+ * in the text as it stands after the earlier edits; otherwise a
+ * `validation_error` names the edit and its match count.
+ */
+export function applyDescriptionEdits(
+  text: string,
+  edits: readonly DescriptionEdit[],
+): string {
+  return edits.reduce((current, { oldText, newText }, index) => {
+    if (!oldText) {
+      throw new ServiceError(
+        "validation_error",
+        `descriptionEdits[${index}]: oldText must not be empty. Nothing was saved.`,
+        { index },
+      );
+    }
+    const at = current.indexOf(oldText);
+    // Overlapping occurrences count too: "aa" in "aaa" is ambiguous.
+    let matches = 0;
+    for (let i = at; i >= 0; i = current.indexOf(oldText, i + 1)) matches++;
+    if (matches !== 1) {
+      throw new ServiceError(
+        "validation_error",
+        `descriptionEdits[${index}]: oldText has ${matches} matches in the description; it must match exactly once (${
+          matches
+            ? "add surrounding text to make it unique"
+            : "re-read the issue with get_issue: the text may have changed, or an earlier edit replaced it"
+        }). Nothing was saved.`,
+        { index, matches },
+      );
+    }
+    return current.slice(0, at) + newText + current.slice(at + oldText.length);
+  }, text);
+}
+
 /** Creates one issue inside a `createMany` transaction, as `actor`. */
 export type CreateInBatch = (input: CreateIssueInput) => Issue;
 
@@ -264,6 +301,12 @@ export function createIssuesService(ctx: ServiceContext) {
         updateIssueInputSchema,
         input,
       );
+      if (patch.description !== undefined && patch.descriptionEdits) {
+        throw new ServiceError(
+          "validation_error",
+          "Pass either 'description' (replaces the whole text) or 'descriptionEdits' (edits part of it), not both.",
+        );
+      }
       return ctx.write((tx) => {
         const issue = resolveIssue(tx, ref);
         if (expectedUpdatedAt && expectedUpdatedAt !== issue.updatedAt) {
@@ -282,11 +325,11 @@ export function createIssuesService(ctx: ServiceContext) {
           set.title = patch.title;
           log("title_changed", { from: issue.title, to: patch.title });
         }
-        if (
-          patch.description !== undefined &&
-          patch.description !== issue.description
-        ) {
-          set.description = patch.description;
+        const description = patch.descriptionEdits
+          ? applyDescriptionEdits(issue.description, patch.descriptionEdits)
+          : patch.description;
+        if (description !== undefined && description !== issue.description) {
+          set.description = description;
           log("description_changed", { oldLength: issue.description.length });
         }
         if (patch.status !== undefined && patch.status !== issue.status) {

@@ -103,7 +103,7 @@ Get one issue with its full markdown description. `include` defaults to comments
 
 ## save_issue
 
-Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
+Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -111,6 +111,7 @@ Create (no id; needs title + project) or update (with id; only given fields chan
 | `title` | string | no |  |
 | `project` | string | no | Project key, name or id. |
 | `description` | string | no | Markdown; replaces the whole text. |
+| `descriptionEdits` | object[] | no | Update only, not with description: exact replacements applied in order; each oldText must match once. |
 | `status` | string | no | Backlog, Todo, In Progress, In Review, Done or Canceled (case-insensitive; in_progress style ok). Default: Backlog. |
 | `priority` | integer \| string | no | 0/none, 1/urgent, 2/high, 3/medium, 4/low. |
 | `estimate` | integer \| null | no |  |

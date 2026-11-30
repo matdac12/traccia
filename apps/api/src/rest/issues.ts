@@ -1,5 +1,5 @@
 import {
-  createIssueInputSchema,
+  createIssueBodySchema,
   getIssueQuerySchema,
   issuePositionBodySchema,
   listIssueGroupsQuerySchema,
@@ -48,7 +48,7 @@ export function mountIssueRoutes(v1: Hono<AppEnv>, container: AppContainer) {
   });
 
   v1.post("/issues", async (c) => {
-    const body = await validateBody(c, createIssueInputSchema);
+    const body = await validateBody(c, createIssueBodySchema);
     return c.json(withLabels(issues.create(c.get("actor"), body)), 201);
   });
 

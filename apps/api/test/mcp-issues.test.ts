@@ -1022,3 +1022,87 @@ describe("save_issue atomic comment and delta edits", () => {
     expect(res.data.commentId).toBeUndefined();
   });
 });
+
+describe("save_issue descriptionEdits", () => {
+  const body = "## Why\nslow\n\n## Notes\ndrop me\n";
+
+  it("edits part of the description together with other fields and a comment", async () => {
+    const { connect, services } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "t", project: "ALP", description: body });
+    const res = await call("save_issue", {
+      id: "ALP-1",
+      status: "Todo",
+      descriptionEdits: [
+        { oldText: "## Notes\ndrop me\n", newText: "" },
+        { oldText: "slow", newText: "fast" },
+      ],
+      comment: "Trimmed.",
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.commentId).toEqual(expect.any(String));
+    const got = services.issues.get("ALP-1", ["comments"]);
+    expect(got.description).toBe("## Why\nfast\n\n");
+    expect(got.status).toBe("todo");
+    expect(got.comments).toHaveLength(1);
+  });
+
+  it("saves nothing, comment included, when an edit matches 0 or several times", async () => {
+    const { connect, sqlite } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "t", project: "ALP", description: body });
+    const before = snapshot(sqlite);
+    const missing = await call("save_issue", {
+      id: "ALP-1",
+      title: "Renamed",
+      descriptionEdits: [{ oldText: "absent", newText: "x" }],
+      comment: "Should never land.",
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("descriptionEdits[0]");
+    expect(missing.text).toContain("0 matches");
+    const several = await call("save_issue", {
+      id: "ALP-1",
+      descriptionEdits: [
+        { oldText: "slow", newText: "fast" },
+        { oldText: "## ", newText: "" },
+      ],
+      comment: "Should never land.",
+    });
+    expect(several.isError).toBe(true);
+    expect(several.text).toContain("descriptionEdits[1]");
+    expect(several.text).toContain("2 matches");
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
+  it("refuses descriptionEdits with description, and on create", async () => {
+    const { connect, sqlite } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "t", project: "ALP", description: body });
+    const before = snapshot(sqlite);
+    const edits = [{ oldText: "slow", newText: "fast" }];
+    const both = await call("save_issue", {
+      id: "ALP-1",
+      description: "new",
+      descriptionEdits: edits,
+    });
+    expect(both.isError).toBe(true);
+    expect(both.text).toContain("not both");
+    const create = await call("save_issue", {
+      title: "x",
+      project: "ALP",
+      descriptionEdits: edits,
+    });
+    expect(create.isError).toBe(true);
+    expect(create.text).toContain("only applies when updating");
+    // The tool schema itself carries the 1-20 bound and non-empty oldText.
+    for (const bad of [[], [{ oldText: "", newText: "x" }]]) {
+      const res = await call("save_issue", {
+        id: "ALP-1",
+        descriptionEdits: bad,
+      });
+      expect(res.isError, JSON.stringify(bad)).toBe(true);
+    }
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+});
