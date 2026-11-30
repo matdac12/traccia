@@ -400,6 +400,80 @@ describe("get_project briefing", () => {
     // Measured at 4581 bytes (about 1.1k tokens); the budget allows ~20% drift.
     expect(size).toBeLessThan(5500);
   });
+
+  it("gives rules only for milestones with open issues or none yet", async () => {
+    const { agent, s, project } = await briefingSetup();
+    const issue = (milestoneId: string, status: string) =>
+      s.issues.create("agent", {
+        project: project.id,
+        title: status,
+        status,
+        milestoneId,
+      });
+    const rules = (name: string) =>
+      s.milestones.create("agent", project.id, {
+        name,
+        description: `${name} rules`,
+        targetDate: "2026-12-31",
+      });
+    // A finished milestone is history: no rules and no target date.
+    const finished = rules("Finished");
+    issue(finished.id, "done");
+    issue(finished.id, "canceled");
+    const open = rules("Open");
+    issue(open.id, "done");
+    issue(open.id, "in_progress");
+    rules("Empty");
+    // Canceled issues do not count: all canceled is like no issues yet.
+    const canceled = rules("Canceled");
+    issue(canceled.id, "canceled");
+
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    const byName = Object.fromEntries(
+      got.data.milestones.map((m: { name: string }) => [m.name, m]),
+    );
+    expect(byName.Finished).toEqual({
+      id: finished.id,
+      project: "Alpha",
+      name: "Finished",
+      progress: { done: 1, total: 1 },
+    });
+    expect(byName.Open.description).toBe("Open rules");
+    expect(byName.Open.targetDate).toBe("2026-12-31");
+    expect(byName.Empty.description).toBe("Empty rules");
+    expect(byName.Canceled.description).toBe("Canceled rules");
+
+    // list_milestones still returns every milestone's rules.
+    const listed = await call(agent, "list_milestones", { project: "Alpha" });
+    expect(
+      listed.data.items.find((m: { name: string }) => m.name === "Finished")
+        .description,
+    ).toBe("Finished rules");
+  });
+
+  it("keeps a briefing with many finished milestones compact", async () => {
+    const { agent, s, project } = await briefingSetup();
+    // Production-like: 15 finished milestones with long rules, 2 open ones.
+    const longRules =
+      "Rules: one PR per issue; run the checks before review. ".repeat(20);
+    for (let i = 0; i < 17; i++) {
+      const m = s.milestones.create("agent", project.id, {
+        name: `P${i}`,
+        description: longRules,
+      });
+      s.issues.create("agent", {
+        project: project.id,
+        title: `Work ${i}`,
+        status: i < 15 ? "done" : "todo",
+        milestoneId: m.id,
+      });
+    }
+    const got = await call(agent, "get_project", { project: "Alpha" });
+    const size = Buffer.byteLength(got.text);
+    // Measured at 4268 bytes (21023 with every milestone's rules); the
+    // budget allows ~20% drift.
+    expect(size).toBeLessThan(5100);
+  });
 });
 
 describe("milestone tools", () => {
