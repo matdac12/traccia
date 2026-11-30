@@ -110,7 +110,6 @@ function parentOrder(items: BatchItem[], byRef: Map<string, number>) {
 }
 
 export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
-  const { db } = ctx.container;
   const actor: Actor = ctx.actor;
   const services = mcpServices(ctx);
 
@@ -239,15 +238,13 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
           },
         );
 
-        // Re-read: labels, relations and comments move updatedAt after create.
+        // The inserted rows are the stored ones: labels, relations and
+        // comments never touch the issue row.
         return toolResult({
           items: items.map((item, i) =>
             compactObject({
               ref: item.ref,
-              ...issueAck(
-                resolveIssue(db, (made[i] as Issue).id),
-                commentIds[i],
-              ),
+              ...issueAck(made[i] as Issue, commentIds[i]),
             }),
           ),
         });

@@ -483,7 +483,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...rest, title, project: projectRef, milestoneId },
       saved.hook,
     );
-    return presentSaved(created.identifier, saved.commentId());
+    return presentSaved(created, saved.commentId());
   }
 
   function updateIssue(
@@ -506,13 +506,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     // atomically: any failure leaves the issue untouched.
     const { labels, ...deltas } = edits;
     const saved = saveHook(deltas, comment);
-    services.issues.update(
+    const updated = services.issues.update(
       actor,
       issue.identifier,
       { ...fields, labels, milestoneId },
       saved.hook,
     );
-    return presentSaved(issue.identifier, saved.commentId());
+    return presentSaved(updated, saved.commentId());
   }
 
   /**
@@ -566,9 +566,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     return { hook, commentId: () => commentId };
   }
 
-  /** The compact ack: the agent already has what it sent; get_issue reads the rest. */
-  function presentSaved(identifier: string, commentId?: string) {
-    return toolResult(issueAck(resolveIssue(db, identifier), commentId));
+  /**
+   * The compact ack: the agent already has what it sent; get_issue reads the
+   * rest. `issue` is the row the save returned: labels, relations and
+   * comments never touch the issue row, so it is the stored one.
+   */
+  function presentSaved(issue: Issue, commentId?: string) {
+    return toolResult(issueAck(issue, commentId));
   }
 }
 

@@ -245,10 +245,9 @@ if (dumpAt > 0) {
   await add(
     "batch_create_issues",
     tool("batch_create_issues", {
-      project: "BEN",
-      issues: [
-        { ref: "a", title: "A" },
-        { ref: "b", title: "B", blockedBy: ["a"] },
+      items: [
+        { project: "BEN", ref: "a", title: "A", labels: ["ui"], comment: "c" },
+        { project: "BEN", ref: "b", title: "B", blockedBy: ["a"] },
       ],
     }),
   );
