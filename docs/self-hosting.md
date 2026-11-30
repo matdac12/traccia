@@ -158,7 +158,7 @@ Create one token per tool and machine, so writes are attributed and one machine 
 cd /opt/tracker && docker compose exec -T api node dist/traccia.js token create --name opencode-mac --actor agent
 ```
 
-Then configure the tool. The full walkthrough for Claude Code, Codex and OpenCode is in [`docs/agent-setup.md`](agent-setup.md). Confirm it worked by asking the agent to call `whoami`; it should return your `tokenName`.
+Then configure the tool. The full walkthrough for Claude Code, Codex and OpenCode is in [`docs/agent-setup.md`](agent-setup.md). Confirm it worked by asking the agent to call `list_projects`; any answer, even an empty list, means the token works. To check the token itself, `GET /v1/me` with it as the bearer token returns its `actor` and `tokenName`.
 
 That is the default setup and it stays tailnet-only. If you would rather add Traccia once to a whole claude.ai account, [`docs/agent-setup.md`](agent-setup.md#optional-connect-through-a-claudeai-custom-connector) also documents an optional claude.ai custom connector; it publishes only the MCP and OAuth routes, and nothing here requires it.
 

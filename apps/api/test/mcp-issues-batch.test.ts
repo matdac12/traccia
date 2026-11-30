@@ -230,6 +230,26 @@ describe("batch_create_issues", () => {
     expect(snapshot(sqlite)).toEqual(before);
   });
 
+  it("refuses descriptionEdits on an item, naming it, like save_issue create", async () => {
+    const { call, sqlite } = await start();
+    const before = snapshot(sqlite);
+    const res = await call("batch_create_issues", {
+      items: [
+        { ref: "a", project: "ALP", title: "A" },
+        {
+          ref: "b",
+          project: "ALP",
+          title: "B",
+          descriptionEdits: [{ oldText: "x", newText: "y" }],
+        },
+      ],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("descriptionEdits only applies when updating");
+    expect(res.text).toContain("at items[1]");
+    expect(snapshot(sqlite)).toEqual(before);
+  });
+
   it("supports three levels of nesting inside one batch", async () => {
     const { call } = await start();
     const res = await call("batch_create_issues", {

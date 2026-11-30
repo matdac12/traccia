@@ -9,7 +9,12 @@ import { patchBlockersTx, patchRelatedTx } from "../../service/relations.js";
 import { toolResult } from "../errors.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE } from "./helpers.js";
-import { priority, resolveMilestoneRef, STATUS_HELP } from "./issues.js";
+import {
+  DESCRIPTION_EDITS_ON_CREATE,
+  priority,
+  resolveMilestoneRef,
+  STATUS_HELP,
+} from "./issues.js";
 import { compactObject, issueAck } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
@@ -26,8 +31,10 @@ function unique(values: string[] | undefined): string[] | undefined {
   return values && [...new Set(values)];
 }
 
-const batchItem = z
-  .object({
+// Strict: an unknown field (e.g. save_issue's addLabels) fails instead of
+// vanishing; descriptionEdits gets save_issue's create-time refusal.
+const batchItem = z.strictObject(
+  {
     ref: z
       .string()
       .trim()
@@ -50,9 +57,15 @@ const batchItem = z
     blocks: issueRefs,
     related: issueRefs,
     comment: z.string().trim().min(1).optional(),
-  })
-  // An unknown field (e.g. save_issue's addLabels) fails instead of vanishing.
-  .strict();
+  },
+  {
+    error: (issue) =>
+      issue.code === "unrecognized_keys" &&
+      issue.keys.includes("descriptionEdits")
+        ? DESCRIPTION_EDITS_ON_CREATE
+        : undefined,
+  },
+);
 type BatchItem = z.infer<typeof batchItem>;
 
 /** Items whose `ref` points at them, by ref. Duplicate refs are an error. */

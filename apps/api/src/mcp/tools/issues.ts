@@ -60,6 +60,10 @@ export const INCLUDES = [
   "relations",
 ] as const;
 
+/** The refusal for `descriptionEdits` on a create (save_issue or a batch item). */
+export const DESCRIPTION_EDITS_ON_CREATE =
+  "descriptionEdits only applies when updating (save_issue with 'id'); pass 'description' to create.";
+
 /** Most issues one `get_issue` call reads with `ids`. */
 export const MAX_BATCH_GET = 20;
 
@@ -443,11 +447,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       descriptionEdits,
       ...rest
     } = fields;
-    if (descriptionEdits) {
-      return toolError(
-        "descriptionEdits only applies when updating (with 'id'); pass 'description' to create.",
-      );
-    }
+    if (descriptionEdits) return toolError(DESCRIPTION_EDITS_ON_CREATE);
     if (!title || !projectRef) {
       return toolError(
         "Creating an issue requires 'title' and 'project' (key, name, or id). To update an existing issue pass its 'id'.",
