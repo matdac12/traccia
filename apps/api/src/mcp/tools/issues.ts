@@ -19,6 +19,7 @@ import {
   type Issue,
   type IssueDetail,
   type IssueUpdateHook,
+  findIssues,
   resolveIssue,
 } from "../../service/issues.js";
 import { attachLabels, detachLabels } from "../../service/labels.js";
@@ -395,28 +396,18 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     include: IssueInclude[],
     page: CommentsPage,
   ) {
-    /** The issue, or undefined if `ref` names no live issue. */
-    const find = (ref: string): IssueDetail | undefined => {
-      try {
-        return services.issues.get(ref, detailSections(include));
-      } catch (err) {
-        if (err instanceof ServiceError && err.code === "not_found") {
-          return undefined;
-        }
-        throw err;
-      }
-    };
+    // Case-insensitive: identifiers are, and stored ULIDs are upper case,
+    // so a lower-case ULID matches upper-cased (see `findIssues`).
+    const live = findIssues(db, ids);
     const seenKeys = new Set<string>();
     const seenIds = new Set<string>();
-    const found: IssueDetail[] = [];
+    const rows: Issue[] = [];
     const notFound: string[] = [];
     for (const ref of ids) {
-      // Case-insensitive: identifiers are, and stored ULIDs are upper
-      // case, so a lower-case ULID is retried upper-cased.
       const key = ref.toUpperCase();
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
-      const issue = find(ref) ?? (key === ref ? undefined : find(key));
+      const issue = live.get(ref);
       if (!issue) {
         notFound.push(ref);
         continue;
@@ -424,8 +415,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       // An identifier and the ULID of the same issue count once.
       if (seenIds.has(issue.id)) continue;
       seenIds.add(issue.id);
-      found.push(issue);
+      rows.push(issue);
     }
+    const found = services.issues.getMany(rows, detailSections(include));
     const refs = loadRefs(db, found);
     return {
       items: found.map((issue) =>

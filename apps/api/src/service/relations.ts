@@ -1,5 +1,5 @@
 import { type Actor, type IssueStatus, ServiceError } from "@traccia/shared";
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { issueRelated, issueRelations, issues } from "../db/schema.js";
 import { nowIso } from "../time.js";
 import type { DbHandle, ServiceContext, Tx } from "./context.js";
@@ -75,6 +75,63 @@ export function loadRelations(db: DbHandle, issueId: string): IssueRelations {
       .orderBy(asc(issues.number), asc(issues.id))
       .all(),
   };
+}
+
+/**
+ * `loadRelations` for many issues in four queries, keyed by issue id: the
+ * same lists in the same order (other end's number, then id).
+ */
+export function loadRelationsMany(
+  db: DbHandle,
+  issueIds: string[],
+): Map<string, IssueRelations> {
+  const out = new Map<string, IssueRelations>(
+    issueIds.map((id) => [id, { blockedBy: [], blocks: [], related: [] }]),
+  );
+  if (!issueIds.length) return out;
+  const live = isNull(issues.deletedAt);
+  const order = [asc(issues.number), asc(issues.id)] as const;
+  const blockedBy = db
+    .select({ ...relatedColumns, owner: issueRelations.blockedId })
+    .from(issueRelations)
+    .innerJoin(issues, eq(issues.id, issueRelations.blockerId))
+    .where(and(inArray(issueRelations.blockedId, issueIds), live))
+    .orderBy(...order)
+    .all();
+  const blocks = db
+    .select({ ...relatedColumns, owner: issueRelations.blockerId })
+    .from(issueRelations)
+    .innerJoin(issues, eq(issues.id, issueRelations.blockedId))
+    .where(and(inArray(issueRelations.blockerId, issueIds), live))
+    .orderBy(...order)
+    .all();
+  // A related pair belongs to both ends: read it once from each side.
+  const relatedFrom = (owner: "a" | "b") => {
+    const [mine, other] =
+      owner === "a"
+        ? [issueRelated.issueAId, issueRelated.issueBId]
+        : [issueRelated.issueBId, issueRelated.issueAId];
+    return db
+      .select({ ...relatedColumns, number: issues.number, owner: mine })
+      .from(issueRelated)
+      .innerJoin(issues, eq(issues.id, other))
+      .where(and(inArray(mine, issueIds), live))
+      .all();
+  };
+  const related = [...relatedFrom("a"), ...relatedFrom("b")].sort(
+    (x, y) => x.number - y.number || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+  );
+  const add = (
+    key: keyof IssueRelations,
+    rows: Array<RelatedIssue & { owner: string; number?: number }>,
+  ) => {
+    for (const { owner, number: _n, ...r } of rows)
+      out.get(owner)?.[key].push(r);
+  };
+  add("blockedBy", blockedBy);
+  add("blocks", blocks);
+  add("related", related);
+  return out;
 }
 
 function relationExists(db: DbHandle, blockerId: string, blockedId: string) {
