@@ -42,7 +42,7 @@ export const RETURNS: Record<string, string> = {
   list_memories:
     "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `title`, `bodySnippet` (absent for an empty body), `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
   get_memory:
-    "A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.",
+    "Pass exactly one of `id` or `ids`. With `id`: a memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape, in first-seen order. Ids match case-insensitively and a repeated id comes back once; `notFound` lists the unknown or deleted ids as given.",
   save_memory:
     "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.",
   list_documents:

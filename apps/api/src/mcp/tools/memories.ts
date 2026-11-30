@@ -1,9 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { mcpPaginationShape } from "@traccia/shared";
+import { mcpPaginationShape, ServiceError } from "@traccia/shared";
 import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
+import { MAX_BATCH_GET } from "./issues.js";
 import { ack, compactObject, descriptionSnippet } from "./present.js";
 import { mcpServices } from "./services.js";
 
@@ -72,11 +73,55 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
     server,
     ctx,
     "get_memory",
-    "Get a memory with its full markdown body.",
+    `Get a memory (id) with its full markdown body, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }.`,
     READ_ONLY,
-    { id: z.string().min(1).describe("Memory id.") },
-    ({ id }) => present(memories.get(id)),
+    {
+      id: z.string().min(1).optional().describe("Memory id."),
+      ids: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(MAX_BATCH_GET)
+        .optional()
+        .describe("Several ids; unknown or deleted ones go to notFound."),
+    },
+    ({ id, ids }) => {
+      if ((id === undefined) === (ids === undefined)) {
+        throw new ServiceError(
+          "validation_error",
+          `Pass exactly one of 'id' or 'ids': id reads one memory, ids up to ${MAX_BATCH_GET}.`,
+        );
+      }
+      if (id !== undefined) return present(memories.get(id));
+      return readMemories(ids ?? []);
+    },
   );
+
+  /** The `ids` form: found memories in first-seen order, each once. */
+  function readMemories(ids: string[]) {
+    const find = (ref: string): Memory | undefined => {
+      try {
+        return memories.get(ref);
+      } catch (err) {
+        if (err instanceof ServiceError && err.code === "not_found") {
+          return undefined;
+        }
+        throw err;
+      }
+    };
+    const seen = new Set<string>();
+    const items: Record<string, unknown>[] = [];
+    const notFound: string[] = [];
+    for (const ref of ids) {
+      // Ids are upper-case ULIDs: a lower-case one is retried upper-cased.
+      const key = ref.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const memory = find(ref) ?? (key === ref ? undefined : find(key));
+      if (memory) items.push(present(memory));
+      else notFound.push(ref);
+    }
+    return { items, ...compactObject({ notFound }) };
+  }
 
   defineTool(
     server,

@@ -373,19 +373,26 @@
   },
   {
     "name": "get_memory",
-    "description": "Get a memory with its full markdown body.",
+    "description": "Get a memory (id) with its full markdown body, or up to 20 (ids) as { items, notFound }.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
+          "description": "Memory id.",
           "type": "string",
-          "minLength": 1,
-          "description": "Memory id."
+          "minLength": 1
+        },
+        "ids": {
+          "description": "Several ids; unknown or deleted ones go to notFound.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
-      },
-      "required": [
-        "id"
-      ]
+      }
     },
     "annotations": {
       "readOnlyHint": true,

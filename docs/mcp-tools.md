@@ -198,13 +198,14 @@ List a project's memories (titled markdown notes), most recently updated first. 
 
 ## get_memory
 
-Get a memory with its full markdown body.
+Get a memory (id) with its full markdown body, or up to 20 (ids) as { items, notFound }.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | string | yes | Memory id. |
+| `id` | string | no | Memory id. |
+| `ids` | string[] | no | Several ids; unknown or deleted ones go to notFound. |
 
-**Returns:** A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.
+**Returns:** Pass exactly one of `id` or `ids`. With `id`: a memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape, in first-seen order. Ids match case-insensitively and a repeated id comes back once; `notFound` lists the unknown or deleted ids as given.
 
 **Profiles:** full, worker, readonly
 
