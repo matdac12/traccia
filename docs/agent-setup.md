@@ -114,7 +114,7 @@ Authorization = "Bearer <paste the token>"
 '@
 ```
 
-Check it: `codex mcp list` should list `traccia` with auth `Bearer token`, or `/mcp` inside a Codex session. Verified end to end on Windows (Codex 0.160.0): `codex exec` calling `whoami` returned `{"actor":"agent","tokenName":"codex-windows"}`.
+Check it: `codex mcp list` should list `traccia` with auth `Bearer token`, or `/mcp` inside a Codex session. Verified end to end on Windows (Codex 0.160.0): `codex exec` calling `whoami` (an MCP tool since removed; see section 7) returned `{"actor":"agent","tokenName":"codex-windows"}`.
 
 Codex also logs `` `mcp` is ignored `` if the config has an `[mcp]` table; that table is not a recognised setting in 0.160.0 and is harmless. Only the `[mcp_servers.*]` entries matter.
 
@@ -157,7 +157,7 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 Because the token comes from the file, it works from a GUI launch too, with no `TRACCIA_TOKEN` variable. If you prefer, `{env:TRACCIA_TOKEN}` works in the same position, but then the variable must be set in whatever environment launches OpenCode.
 
-Check it: `opencode mcp list` should show `traccia` as `connected`. If it says `needs authentication`, the server rejected the token (OpenCode treats a 401 as a request to start OAuth, which Traccia does not offer): fix the token as in Troubleshooting, do not run `opencode mcp auth`. Verified end to end on OpenCode 1.18.34 on macOS (`opencode-mac`) and Windows native PowerShell (`opencode-windows`): `whoami` returned the expected `tokenName`.
+Check it: `opencode mcp list` should show `traccia` as `connected`. If it says `needs authentication`, the server rejected the token (OpenCode treats a 401 as a request to start OAuth, which Traccia does not offer): fix the token as in Troubleshooting, do not run `opencode mcp auth`. Verified end to end on OpenCode 1.18.34 on macOS (`opencode-mac`) and Windows native PowerShell (`opencode-windows`): `whoami` (since removed; see section 7) returned the expected `tokenName`.
 
 ## 6. GUI-launched agents
 

@@ -731,6 +731,21 @@ describe("get_issue comments", () => {
     expect(tooMany.isError).toBe(true);
   });
 
+  it("pages from where the last page ended, even after a new comment or with another limit", async () => {
+    const { agent } = await sevenComments();
+    const page1 = await agent("get_issue", { id: "ALP-1" });
+    expect(bodies(page1)).toEqual(["5", "1a", "6"]);
+    await agent("save_comment", { issueId: "ALP-1", body: "7" });
+    const page2 = await agent("get_issue", {
+      id: "ALP-1",
+      commentsCursor: page1.data.commentsNextCursor,
+      commentsLimit: 10,
+    });
+    expect(bodies(page2)).toEqual(["1", "2", "3", "4"]);
+    expect(page2.data.commentCount).toBe(8);
+    expect(page2.data).not.toHaveProperty("commentsNextCursor");
+  });
+
   it("rejects a malformed comments cursor", async () => {
     const { agent } = await sevenComments();
     const res = await agent("get_issue", { id: "ALP-1", commentsCursor: "!!" });

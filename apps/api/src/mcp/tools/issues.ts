@@ -580,30 +580,34 @@ export type CommentsPage = { limit?: number; cursor?: string };
 /**
  * One page of an issue's comments, counted back from the newest (by
  * `createdAt`, then id) and returned oldest first. Replies carry `parentId`.
+ * The cursor holds the oldest comment returned, so the next page is
+ * everything strictly older: new comments or another limit never repeat or
+ * skip one.
  */
 function pageComments<T extends { id: string; createdAt: string }>(
   all: T[],
   page: CommentsPage,
 ): { comments: T[]; nextCursor?: string } {
   const limit = page.limit ?? DEFAULT_COMMENTS;
-  let offset = 0;
+  const key = (c: { createdAt: string; id: string }) =>
+    `${c.createdAt} ${c.id}`;
+  const oldestFirst = [...all].sort((a, b) => key(a).localeCompare(key(b)));
+  let older = oldestFirst;
   if (page.cursor) {
-    const c = decodeCursor(page.cursor) as { c?: unknown };
-    if (typeof c.c !== "number" || !Number.isInteger(c.c) || c.c < 0) {
+    const c = decodeCursor(page.cursor) as { t?: unknown; i?: unknown };
+    if (typeof c.t !== "string" || typeof c.i !== "string") {
       throw new ServiceError("validation_error", "Invalid cursor");
     }
-    offset = c.c;
+    const before = key({ createdAt: c.t, id: c.i });
+    older = oldestFirst.filter((x) => key(x).localeCompare(before) < 0);
   }
-  const oldestFirst = [...all].sort((a, b) =>
-    a.createdAt === b.createdAt
-      ? a.id.localeCompare(b.id)
-      : a.createdAt.localeCompare(b.createdAt),
-  );
-  const end = Math.max(oldestFirst.length - offset, 0);
-  const next = offset + limit;
+  const comments = older.slice(Math.max(older.length - limit, 0));
+  const first = comments[0];
   return {
-    comments: oldestFirst.slice(Math.max(end - limit, 0), end),
-    ...(next < all.length ? { nextCursor: encodeCursor({ c: next }) } : {}),
+    comments,
+    ...(first && older.length > comments.length
+      ? { nextCursor: encodeCursor({ t: first.createdAt, i: first.id }) }
+      : {}),
   };
 }
 
