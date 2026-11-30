@@ -309,7 +309,7 @@ List projects with issue counts per status.
 
 ## get_project
 
-Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.
+Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -317,7 +317,7 @@ Project briefing in one call: description, milestones (with progress), and index
 | `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
 | `includeMilestones` | boolean | no | Default true; ignored when include is given. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress and full `description`; `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (a finished one, every non-canceled issue done, shows no `description`: read it with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest. `includeMilestones: false` drops only `milestones`; `include` wins over it.
 
 **Profiles:** full, worker, readonly
 

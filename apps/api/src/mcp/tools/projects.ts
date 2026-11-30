@@ -73,7 +73,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     server,
     ctx,
     "get_project",
-    "Project briefing in one call: description, milestones (with progress), and index entries of the 50 most recently updated active memories and documents. Call it first.",
+    "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.",
     READ_ONLY,
     getProjectToolShape,
     (args) => {
@@ -90,12 +90,14 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
         description: p.description,
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
+        // Rules only where work remains: a finished milestone is history,
+        // and list_milestones still returns its rules.
         milestones: include.has("milestones")
           ? milestoneView(
               stats,
               milestones.list(p.id),
               { [p.id]: p },
-              { withDescription: true },
+              { withDescription: "unfinished" },
             )
           : undefined,
         // Active = live and not superseded by a live memory (the list's own rule).

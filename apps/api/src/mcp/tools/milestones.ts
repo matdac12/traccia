@@ -18,20 +18,32 @@ import {
 import { ack, compactObject } from "./present.js";
 import { mcpServices } from "./services.js";
 
-/** Milestone rows as tool output: project name, progress, `deleted` flag. */
+/**
+ * Milestone rows as tool output: project name, progress, `deleted` flag.
+ * `withDescription: "unfinished"` keeps the description only while issues
+ * remain open or none exist yet (finished = every non-canceled issue done).
+ */
 export function milestoneView(
   stats: Services["stats"],
   rows: Milestone[],
   projects: Record<string, Project>,
-  options: { withDescription?: boolean } = {},
+  options: { withDescription?: boolean | "unfinished" } = {},
 ) {
   const progress = stats.progressByMilestone(rows.map((m) => m.id));
+  const finished = (id: string) => {
+    const p = progress.get(id);
+    return !!p && p.total > 0 && p.done === p.total;
+  };
   return rows.map((m) =>
     compactObject({
       id: m.id,
       project: projects[m.projectId]?.name,
       name: m.name,
-      description: options.withDescription ? m.description : undefined,
+      description:
+        options.withDescription === true ||
+        (options.withDescription === "unfinished" && !finished(m.id))
+          ? m.description
+          : undefined,
       targetDate: m.targetDate,
       progress: progress.get(m.id),
       deleted: m.deletedAt ? true : undefined,

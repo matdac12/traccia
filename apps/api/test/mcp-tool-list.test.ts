@@ -53,7 +53,7 @@ const SPEC_TOOLS = [
  * TRC-209 lowered it: one `delete` replaced the seven `delete_*` tools, 25058 -> 22184;
  * `whoami` removed, 22184 -> 21927; `list_comments` folded into get_issue
  * comment paging, 21927 -> 21530; `get_issues` merged into get_issue `ids`,
- * 21530 -> 21065).
+ * 21530 -> 21065; TRC-211 get_project names its milestone rule, 21065 -> 21092).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
@@ -61,12 +61,12 @@ const SPEC_TOOLS = [
  * 18438 -> 18838. TRC-209 (`whoami` removed): worker 18838 -> 18581,
  * readonly 10017 -> 9760; `list_comments` removed: worker 18581 -> 18184,
  * readonly 9760 -> 9363; `get_issues` merged: worker 18184 -> 17719,
- * readonly 9363 -> 8898.
+ * readonly 9363 -> 8898. TRC-211: worker 17719 -> 17746, readonly 8898 -> 8925.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 21065,
-  worker: 17719,
-  readonly: 8898,
+  full: 21092,
+  worker: 17746,
+  readonly: 8925,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
