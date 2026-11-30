@@ -93,12 +93,13 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
         // Rules only where work remains: a finished milestone is history,
-        // and list_milestones still returns its rules.
+        // and list_milestones still returns its rules. No project map: each
+        // milestone belongs to the project being briefed, so none is named.
         milestones: include.has("milestones")
           ? milestoneView(
               stats,
               milestones.list(p.id),
-              { [p.id]: p },
+              {},
               { withDescription: "unfinished" },
             )
           : undefined,

@@ -7,6 +7,7 @@ import {
   DESTRUCTIVE,
   defineTool,
   explainPurgeDenied,
+  nonZeroCounts,
   resolveProjectRef,
 } from "./helpers.js";
 import { mcpServices } from "./services.js";
@@ -54,7 +55,7 @@ export function registerDeleteTool(
             });
           }
         }
-        return { ...result };
+        return { ...result, counts: nonZeroCounts(result.counts) };
       } catch (err) {
         if (purge) explainPurgeDenied(err);
         throw err;

@@ -10,14 +10,13 @@ import { mcpServices } from "./services.js";
 const projectRef = z.string().min(1).describe("Project key, name or id.");
 
 /**
- * Full memory for `get_memory`/`save_memory`; list views use the snippet form.
- * `project` is the project key; `projectId` stays for older clients.
+ * Full memory for `get_memory`; list views use the snippet form. `project`
+ * is the project key.
  */
 const presentMemory = (m: Memory, project: string) =>
   compactObject({
     id: m.id,
     project,
-    projectId: m.projectId,
     title: m.title,
     body: m.body,
     tags: m.tags,
@@ -57,11 +56,13 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
       });
       const key = projects.get(project).key;
       return {
-        items: page.items.map((m) => ({
-          ...presentMemory(m, key),
-          body: undefined,
-          bodySnippet: descriptionSnippet(m.body),
-        })),
+        items: page.items.map((m) => {
+          const { body: _full, ...item } = presentMemory(m, key);
+          return compactObject({
+            ...item,
+            bodySnippet: descriptionSnippet(m.body),
+          });
+        }),
         nextCursor: page.nextCursor,
       };
     },

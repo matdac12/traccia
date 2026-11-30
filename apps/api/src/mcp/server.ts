@@ -24,6 +24,8 @@ export type McpContext = {
   container: AppContainer;
   actor: Actor;
   tokenName: string;
+  /** Set by `createMcpServer`; error hints name only tools it serves. */
+  profile?: McpProfile;
 };
 
 /**
@@ -95,10 +97,11 @@ export function isMcpProfile(value: string): value is McpProfile {
  * the SDK, so calling it fails like any unknown tool.
  */
 export function createMcpServer(
-  ctx: McpContext,
+  caller: McpContext,
   deps: { attachments: AttachmentToolDeps },
   profile: McpProfile = "full",
 ): McpServer {
+  const ctx: McpContext = { ...caller, profile };
   const server = new McpServer(
     { name: "traccia", version: pkg.version },
     { instructions: mcpServerInstructions(ctx.actor, profile) },

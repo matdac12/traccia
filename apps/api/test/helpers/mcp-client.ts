@@ -23,12 +23,13 @@ export async function startMcp(env: Record<string, string> = {}) {
   servers.push(server);
   const url = new URL(`http://127.0.0.1:${port}/mcp`);
 
-  const connect = async (actor: "agent" | "you") => {
+  /** `query` picks a profile, e.g. `?profile=worker`. */
+  const connect = async (actor: "agent" | "you", query = "") => {
     const { token } = createToken(t.db, { name: `${actor}-token`, actor });
     const client = new Client({ name: "test", version: "0" });
     clients.push(client);
     await client.connect(
-      new StreamableHTTPClientTransport(url, {
+      new StreamableHTTPClientTransport(new URL(`${url}${query}`), {
         requestInit: { headers: { Authorization: `Bearer ${token}` } },
       }),
     );

@@ -92,6 +92,11 @@ export function paginate<T extends Record<string, unknown>>(
   };
 }
 
+/** A delete/restore `counts` without its zero entries. */
+export function nonZeroCounts(counts: Record<string, number>) {
+  return Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+}
+
 /** The one refusal text every MCP delete tool uses when an actor may not purge. */
 export const PURGE_DENIED_MESSAGE =
   "Agents cannot purge by default (purge is permanent and ALLOW_AGENT_PURGE is off). Nothing was changed. Soft-delete instead (purge=false; restorable), then ask the owner ('you') to purge it from the dashboard.";

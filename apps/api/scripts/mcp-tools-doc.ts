@@ -25,11 +25,11 @@ export const RETURNS: Record<string, string> = {
   create_attachment:
     "`{ id, filename, mimeType, sizeBytes, url, markdown }`. Paste `markdown` into a comment or description.",
   get_attachment:
-    "Metadata `{ id, filename, mimeType, sizeBytes, commentId, createdAt }`, plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.",
+    "Metadata `{ id, issueId, commentId, filename, mimeType, sizeBytes, url, createdAt }` (`commentId` is null for an attachment on the issue itself), plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.",
   list_projects:
     "`{ items, nextCursor? }`. Each project: `id`, `key`, `name`, `status`, `issueCounts` (per status), `deleted`.",
   get_project:
-    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.",
+    "A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` (as in `list_milestones` but without `project`) with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.",
   save_project:
     "`{ id, key, updatedAt }`. Read the project with `get_project`.",
   list_milestones:
@@ -40,13 +40,13 @@ export const RETURNS: Record<string, string> = {
     "`{ items }`. Each label: `id`, `name`, `color`, `project` (name, absent for global labels).",
   save_issue_label: "The saved label (as in `list_issue_labels`).",
   list_memories:
-    "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
+    "`{ items, nextCursor? }`. Each memory: `id`, `project` (key), `title`, `bodySnippet` (absent for an empty body), `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.",
   get_memory:
     "A memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded.",
   save_memory:
     "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.",
   list_documents:
-    "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
+    "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
   get_document:
     "The document metadata (as in `list_documents`). Text types (text/markdown, text/plain, application/json) add `content`: up to `limit` chars from `offset`, with `truncated`, `totalChars` and `nextOffset` while more remains (`totalChars` alone on a final chunk past offset 0). Offsets count UTF-16 code units, and a chunk never splits a surrogate pair, so following `nextOffset` keeps emoji whole. Images under 2 MB add an MCP image content block. `includeContent: false` returns metadata only.",
   create_document:
@@ -54,9 +54,9 @@ export const RETURNS: Record<string, string> = {
   update_document:
     "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   restore:
-    "`{ type, id, batch, counts }`: everything deleted in the same action comes back.",
+    "`{ type, id, batch, counts }`: everything deleted in the same action comes back. `counts` has only the non-zero kinds, e.g. `{ issues: 1, comments: 2 }`.",
   delete:
-    "Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. A purge must follow a soft delete; a refused purge changes nothing.",
+    "Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. `counts` has only the non-zero kinds. A purge must follow a soft delete; a refused purge changes nothing.",
 };
 
 export const DOC_COMMAND = "pnpm docs:tools";

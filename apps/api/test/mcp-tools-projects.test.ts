@@ -431,7 +431,6 @@ describe("get_project briefing", () => {
     );
     expect(byName.Finished).toEqual({
       id: finished.id,
-      project: "Alpha",
       name: "Finished",
       progress: { done: 1, total: 1 },
     });

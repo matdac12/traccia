@@ -87,7 +87,7 @@ Get one issue (id) with its full markdown description, or up to 20 (ids) as { it
 
 ## save_issue
 
-Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (save_issue_label). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
+Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (list_issue_labels). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -174,7 +174,7 @@ Get an attachment's metadata; images under 2 MB are also returned inline unless 
 | `id` | string | yes | Attachment id. |
 | `includeContent` | boolean | no |  |
 
-**Returns:** Metadata `{ id, filename, mimeType, sizeBytes, commentId, createdAt }`, plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.
+**Returns:** Metadata `{ id, issueId, commentId, filename, mimeType, sizeBytes, url, createdAt }` (`commentId` is null for an attachment on the issue itself), plus the image itself as image content when `includeContent` is true and the file is an image under 2 MB.
 
 **Profiles:** full, worker, readonly
 
@@ -192,7 +192,7 @@ List a project's memories (titled markdown notes), most recently updated first. 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `project` (key), `projectId`, `title`, `bodySnippet`, `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.
+**Returns:** `{ items, nextCursor? }`. Each memory: `id`, `project` (key), `title`, `bodySnippet` (absent for an empty body), `tags`, `supersededBy`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. A memory counts as superseded only while its replacement is live: if the replacement is deleted, the old memory shows again. `query` matches words (any order, last word a prefix); with `includeDeleted` it is a plain substring match instead.
 
 **Profiles:** full, worker, readonly
 
@@ -238,7 +238,7 @@ List a project's documents (files), most recently updated first. Metadata only; 
 | `limit` | integer | no |  |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `projectId`, `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.
+**Returns:** `{ items, nextCursor? }`. Each document: `id`, `project` (key), `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.
 
 **Profiles:** full, worker, readonly
 
@@ -316,7 +316,7 @@ Project briefing in one call: description, milestones (progress; rules only for 
 | `project` | string | yes | Project key, name or id. |
 | `include` | `milestones` \| `memories` \| `documents`[] | no | Default: milestones, memories, documents. |
 
-**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.
+**Returns:** A project (as in `list_projects`) plus `description`, `createdAt`, `updatedAt`, and the `include` sections (default all three, each omitted when empty): `milestones` (as in `list_milestones` but without `project`) with progress, and `description` only for milestones with open issues or none yet (canceled issues do not count; a finished one, with all its other issues done, shows no `description` or `targetDate`: read them with `list_milestones`); `memories`, the 50 most recently updated active ones (not deleted, not superseded by a live memory) as `{ id, title, tags, updatedAt }`; `documents`, the 50 most recently updated live ones as `{ id, filename, mimeType, sizeBytes, description, updatedAt }`. Nothing flags a section cut at 50. Page `list_memories` or `list_documents` to see the rest.
 
 **Profiles:** full, worker, readonly
 
@@ -405,7 +405,7 @@ Undo a soft delete: restores the item and everything deleted with it in the same
 | `type` | `issue` \| `comment` \| `project` \| `milestone` \| `attachment` \| `memory` \| `document` | yes |  |
 | `id` | string | yes | Identifier for issues; id for others. |
 
-**Returns:** `{ type, id, batch, counts }`: everything deleted in the same action comes back.
+**Returns:** `{ type, id, batch, counts }`: everything deleted in the same action comes back. `counts` has only the non-zero kinds, e.g. `{ issues: 1, comments: 2 }`.
 
 **Profiles:** full
 
@@ -419,6 +419,6 @@ Soft-delete an item and what hangs off it (an issue takes its sub-issues, commen
 | `id` | string | yes | Identifier for issues; key, name or id for projects. |
 | `purge` | boolean | no |  |
 
-**Returns:** Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. A purge must follow a soft delete; a refused purge changes nothing.
+**Returns:** Soft delete: `{ type, id, batch, counts, title, identifier? }`. Purge: `{ type, id, counts, failedFiles? }`. `counts` has only the non-zero kinds. A purge must follow a soft delete; a refused purge changes nothing.
 
 **Profiles:** full
