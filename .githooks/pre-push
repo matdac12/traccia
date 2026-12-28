@@ -2,11 +2,12 @@
 # Local gate before anything leaves the machine: the full check the old CI would have run.
 # This repo has no CI; this hook is the enforcement point. Bypass with `git push --no-verify`.
 # A push that sends no new commits (a branch cut from main, a deletion) skips the check.
+# So does a copy to an own machine over ssh (`<host>:/home/...`); any other URL runs it.
 set -e
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Git passes the remote's name as $1 and one line per pushed ref on stdin.
+# Git passes the remote's name as $1, its URL as $2 and one line per pushed ref on stdin.
 needs_check=no
 while read -r _local_ref local_sha _remote_ref _remote_sha; do
   case "$local_sha" in
@@ -20,6 +21,23 @@ done
 
 if [ "$needs_check" = no ]; then
   echo "pre-push: no new commits, skipping pnpm check"
+  exit 0
+fi
+
+# Skip only for a plain `<host>:/home/...` URL. When in doubt, run the check.
+own_machine=no
+case "$2" in
+  *[Gg][Ii][Tt][Hh][Uu][Bb]*) ;;
+  *:/home/*)
+    case "${2%%:/home/*}" in
+      "" | *[:/]*) ;; # not a bare host: a local path or a `://` URL
+      *) own_machine=yes ;;
+    esac
+    ;;
+esac
+
+if [ "$own_machine" = yes ]; then
+  echo "pre-push: copy to an own machine (host:/home/...), skipping pnpm check"
   exit 0
 fi
 

@@ -15,7 +15,7 @@ pnpm install
 pnpm check        # Biome lint, TypeScript typecheck and tests
 ```
 
-`pnpm check` must pass before a pull request. The versioned git hooks run the same checks: lint on commit, the full check on push.
+`pnpm check` must pass before a pull request. The versioned git hooks run the same checks: lint on commit, the full check on push (skipped only for a copy to your own machine over ssh, `<host>:/home/...`).
 
 To run the stack locally, follow the Quickstart in [README.md](README.md). The API needs `BASE_URL` and a writable `DATA_DIR`; the dashboard needs `TRACCIA_API_URL` and a `you` token.
 
