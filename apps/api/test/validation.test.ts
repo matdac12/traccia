@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AttachmentValidationError,
@@ -85,6 +86,8 @@ describe("storeUpload", () => {
       );
       const stored = await storage.get("2026/10/key");
       expect(stored.size).toBe(data.length);
+      // Reading it to the end also closes the file get() opened.
+      expect(await buffer(stored.stream)).toEqual(data);
     },
   );
 

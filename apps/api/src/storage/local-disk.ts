@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, rename, rm, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  rename,
+  rm,
+} from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -59,11 +66,16 @@ export class LocalDiskStorage implements AttachmentStorage {
 
   async get(key: string): Promise<{ stream: Readable; size: number }> {
     const target = this.resolveKey(key);
+    let file: FileHandle | undefined;
     try {
-      const info = await stat(target);
+      // Open before returning: a stream that opens later raises an 'error'
+      // event nobody may be listening for, if the file is gone by then.
+      file = await open(target, "r");
+      const info = await file.stat();
       if (!info.isFile()) throw notFound(key);
-      return { stream: createReadStream(target), size: info.size };
+      return { stream: file.createReadStream(), size: info.size };
     } catch (err) {
+      await file?.close();
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw notFound(key);
       throw err;
     }
