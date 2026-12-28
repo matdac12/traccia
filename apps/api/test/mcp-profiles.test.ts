@@ -154,24 +154,41 @@ describe("MCP server instructions", () => {
       expect(text, word).not.toContain(word);
     }
     expect(text).toContain("get_project");
-    expect(text).toContain("get_issue ids");
+    expect(text).toContain("get_issue with ids");
   });
 
   it("worker instructions keep the everyday writes, not delete or restore", async () => {
     const c = await connect("?profile=worker");
     const text = c.getInstructions() ?? "";
     expect(text).toBe(mcpServerInstructions("agent", "worker"));
-    expect(text).toContain("save_issue");
     expect(text).toContain("batch_create_issues");
+    expect(text).toContain("batch_update_issues");
     expect(text).not.toContain("restore");
     expect(text).not.toContain("purge");
     expect(text.split("\n").at(-1)).toBe("- Writes are attributed to: agent.");
   });
 
-  it("stays within 1,500 characters", () => {
-    expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
-    expect(mcpServerInstructions("agent").length).toBeLessThanOrEqual(1500);
-  });
+  it.each(["full", "worker", "readonly"] as const)(
+    "profile=%s: at most 700 characters, 300 for the opening, naming only served tools",
+    async (profile) => {
+      const c = await connect(`?profile=${profile}`);
+      const text = c.getInstructions() ?? "";
+      const opening = text.split("\n\n")[0] ?? "";
+      expect(text.length).toBeLessThanOrEqual(700);
+      expect(opening.length).toBeLessThanOrEqual(300);
+      // The opening stands on its own: clients may copy or cut there.
+      expect(opening).toMatch(/\.$/);
+      expect(opening).toContain("issue key: get_issue");
+      expect(opening).toContain("project: get_project");
+      expect(opening).toContain('status: "open", unblockedOnly: true');
+      const served = await toolNames(c);
+      const named = Object.keys(EXPECTED_ANNOTATIONS).filter(
+        // `delete` is also a plain word; the readonly test covers it.
+        (tool) => tool !== "delete" && new RegExp(`\\b${tool}\\b`).test(text),
+      );
+      expect(served).toEqual(expect.arrayContaining(named));
+    },
+  );
 
   it("ends with the actor line", () => {
     const lines = mcpServerInstructions("you").split("\n");
@@ -183,33 +200,23 @@ describe("MCP server instructions", () => {
     expect(mcpServerInstructions("agent")).not.toContain("get_issues");
   });
 
-  it("points partial description changes at descriptionEdits", () => {
-    expect(MCP_SERVER_INSTRUCTIONS).toContain("descriptionEdits");
+  it("leaves to the tool descriptions what they already say", async () => {
+    const { tools } = await (await connect()).listTools();
+    const save = tools.find((t) => t.name === "save_issue")?.description;
+    for (const rule of [
+      "REPLACE",
+      "addLabels",
+      "descriptionEdits",
+      "expectedUpdatedAt",
+    ]) {
+      expect(save, rule).toContain(rule);
+      expect(MCP_SERVER_INSTRUCTIONS, rule).not.toContain(rule);
+    }
   });
 
-  it("carries the highest-signal guidance in a self-contained first 512 characters", () => {
-    // The opening paragraph fits in 512 characters, so a client that cuts
-    // there still gets complete guidance.
-    const head = MCP_SERVER_INSTRUCTIONS.split("\n\n")[0] ?? "";
-    expect(head.length).toBeLessThanOrEqual(512);
-    expect(head).toMatch(/\.$/);
-    for (const term of [
-      "get_project",
-      "list_issues",
-      'status: "open"',
-      "unblockedOnly: true",
-      "save_issue",
-      "comment",
-      "addLabels",
-      "addBlockedBy",
-      "batch_create_issues",
-      "get_issue ids",
-      "list_issue_labels",
-      "expectedUpdatedAt",
-      "restore",
-    ]) {
-      expect(head, `opening mentions ${term}`).toContain(term);
-    }
+  it("keeps the label and soft-delete rules", () => {
+    expect(MCP_SERVER_INSTRUCTIONS).toContain("Never invent labels");
+    expect(MCP_SERVER_INSTRUCTIONS).toContain("Deletes are soft");
   });
 });
 

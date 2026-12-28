@@ -36,40 +36,35 @@ export type McpContext = {
 };
 
 /**
- * Returned on `initialize`. At most 1,500 characters; the first 512 stand on
- * their own (clients may cut there) and carry the highest-signal guidance.
- * Names the token's actor, which is what `whoami` used to report. A profile
- * hears only about the tools it serves: `worker` has no delete or restore,
- * `readonly` no writes at all (and no actor line).
+ * Returned on `initialize`. At most 700 characters, the opening paragraph at
+ * most 300: some clients copy it into every tool's description. It holds only
+ * what helps choose the right call and what no tool description says; a rule
+ * about one tool belongs in that tool's description. Names the token's actor,
+ * which is what `whoami` used to report. A profile hears only about the tools
+ * it serves: `worker` has no delete or restore, `readonly` no writes at all
+ * (and no actor line).
  */
 export function mcpServerInstructions(
   actor: Actor,
   profile: McpProfile = "full",
 ): string {
   const writes = profile !== "readonly";
-  const deletes = profile === "full";
-  const head = [
-    'Start with get_project (rules, milestones, memories, documents). Ready work: list_issues with status: "open", unblockedOnly: true.',
-    writes &&
-      "save_issue with comment sets status and notes why in one call; on existing issues prefer addLabels/removeLabels, addBlockedBy/removeBlockedBy to full-replace arrays. File linked issues via batch_create_issues (ref keys).",
-    "Read many with get_issue ids.",
-    writes &&
-      "Never invent labels (list_issue_labels first); pass expectedUpdatedAt on shared issues.",
-    deletes && "Deletes are soft (restore undoes them).",
-  ];
-  return [
-    head.filter(Boolean).join(" "),
-    "",
-    "More:",
-    "- Traccia is a private issue tracker. Issues are ABC-123 identifiers; list_issues returns compact items, get_issue the full text and the 3 newest comments (commentsCursor pages back). Page with nextCursor.",
-    writes &&
-      "- save_issue without id creates; with id only the given fields change, but description replaces the whole text and labels, blockedBy, blocks, related replace the whole set. For small changes to a long description use descriptionEdits; for many issues batch_update_issues.",
+  const opening = [
+    "Given an issue key: get_issue directly.",
+    "Starting on a project: get_project (rules, memories, documents).",
+    'Ready work: list_issues with status: "open", unblockedOnly: true.',
     writes
-      ? "- Durable project knowledge: save_memory (short titled notes). Files: create_document. Screenshots on an issue: create_attachment."
-      : "- Durable project knowledge: list_memories, get_memory. Files: list_documents, get_document.",
-    deletes &&
-      "- Agents cannot purge issues, comments, attachments, projects or milestones by default; soft-delete instead.",
-    writes && `- Writes are attributed to: ${actor}.`,
+      ? "Several issues: get_issue with ids, batch_create_issues, batch_update_issues."
+      : "Several issues: get_issue with ids.",
+  ].join(" ");
+  if (!writes) return opening;
+  return [
+    opening,
+    "",
+    "- Never invent labels: list_issue_labels shows the existing ones.",
+    "- Save durable project knowledge with save_memory.",
+    profile === "full" && "- Deletes are soft (restore undoes them).",
+    `- Writes are attributed to: ${actor}.`,
   ]
     .filter((line) => line !== false)
     .join("\n");

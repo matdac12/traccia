@@ -603,7 +603,7 @@
   },
   {
     "name": "get_project",
-    "description": "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.",
+    "description": "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first when starting on a project.",
     "inputSchema": {
       "type": "object",
       "properties": {

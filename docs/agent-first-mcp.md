@@ -54,13 +54,11 @@ Pass `instructions` to `new McpServer({ name: "traccia", version: pkg.version },
 
 Requirements:
 
-- Total length at most **1,500 characters** (well below client limits).
-- The **first 512 characters** must be self-contained and carry the highest-signal guidance:
-  - Use `get_project` first to get project description, milestones (with rules), active memories, and documents in one call.
-  - Use `list_issues` with `status: "open"` and `unblockedOnly: true` to find ready work.
-  - Use `save_issue` with `comment` to transition status and record a note in one call; prefer `addLabels`/`removeLabels` and `addBlockedBy`/`removeBlockedBy` over full-replace arrays when editing existing issues.
-  - Use `batch_create_issues` with local `ref` keys when filing linked milestone issues, and `get_issues` to fetch several issues at once.
-  - Never invent labels (`list_issue_labels` first); pass `expectedUpdatedAt` when editing shared issues; deletes are soft (`restore` undoes them).
+- Total length at most **700 characters**, the opening paragraph at most **300** and self-contained (some clients copy it into every tool's description), for every profile. Originally 1,500 and 512; see [Leaner reads](#leaner-reads).
+- Only what helps choose the right call and what no tool description says:
+  - given an issue key, `get_issue` directly; starting on a project, `get_project`; ready work, `list_issues` with `status: "open"` and `unblockedOnly: true`;
+  - several issues at once: `get_issue` with `ids`, `batch_create_issues`, `batch_update_issues`;
+  - never invent labels; durable knowledge goes in `save_memory`; deletes are soft (`full` only); the actor line.
 - Keep `instructions` in a named exported constant `MCP_SERVER_INSTRUCTIONS` so tests assert its length and presence on `initialize`.
 
 ### 2.3 Static MCP profiles
@@ -260,7 +258,7 @@ Memories remain strictly **project-scoped** (ADR 0014).
 - Update `apps/api/test/mcp-tool-list.test.ts` and `apps/api/test/__snapshots__/mcp-tools.json`:
   - Update `SPEC_TOOLS` with `batch_create_issues` and `get_issues`.
   - Deliberately update `SIZE_BASELINE_BYTES` for `full` profile and add explicit byte-size + tool-list assertions for `worker` and `readonly` profiles.
-  - Assert every registered tool carries explicit `annotations` (`openWorldHint: false`, accurate `readOnlyHint`/`destructiveHint`/`idempotentHint`) and `initialize` returns `MCP_SERVER_INSTRUCTIONS` with a self-contained opening <= 512 chars and total <= 1,500 chars.
+  - Assert every registered tool carries explicit `annotations` (`openWorldHint: false`, accurate `readOnlyHint`/`destructiveHint`/`idempotentHint`) and `initialize` returns `MCP_SERVER_INSTRUCTIONS` with a self-contained opening <= 300 chars and total <= 700 chars.
 - Verification: `pnpm check` (lint + format check + typecheck + full Vitest suites across `api`, `web`, and `desktop`) must exit `0` with zero skipped new tests.
 
 ## 8. Build order
@@ -330,3 +328,4 @@ Result: 23 → 24 tools. `tools/list` bytes per profile: `full` 19,748 → 22,58
 A review of about 5,800 real calls: the API answers in about 1 ms, so what costs agents is the text they read. MCP only; REST, the dashboard and the desktop app keep their answers.
 
 - **`list_issues` with `query` shows the hit**: items carry `match: { in: "issue" | "comment", text }` instead of `descriptionSnippet`. `text` is the full-text fragment around the hit from the issue's best-ranked row, the one REST `/v1/search` shows, without markers and at most about 120 characters. The fragments of a page come from one query; filters, order and paging are unchanged. A query with no searchable word answers as before.
+- **Shorter server instructions**: what the tool descriptions already say (replace and delta semantics, `descriptionEdits`, `expectedUpdatedAt`, comment paging, purging) is gone, and an agent given an issue key is sent to `get_issue`, not `get_project`; the `get_project` description says the same.
