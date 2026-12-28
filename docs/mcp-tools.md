@@ -63,26 +63,27 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
 | `order` | `asc` \| `desc` | no | Default desc. |
 | `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
-| `limit` | integer | no | Default 25. |
+| `limit` | integer | no | Default 25. Above 50: no descriptionSnippet. |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0).
+**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0). With `limit` above 50 no item carries `descriptionSnippet`.
 
 **Profiles:** full, worker, readonly
 
 ## get_issue
 
-Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.
+Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones. More than 5 ids default to brief.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | no | Issue identifier (ABC-123). |
 | `ids` | string[] | no | Several identifiers or ids; unknown ones go to notFound. |
 | `include` | `comments` \| `attachments` \| `activity` \| `children` \| `relations`[] | no |  |
+| `brief` | boolean | no | Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full. |
 | `commentsLimit` | integer | no | Default 3. |
 | `commentsCursor` | string | no | Previous commentsNextCursor: the page before it. |
 
-**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given.
+**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given. `brief` (default with more than 5 `ids`; `brief: false` turns it off) cuts the description to about 500 characters and, when `comments` is included, returns only the newest comment, cut the same way; an explicit `commentsLimit` or `commentsCursor` still picks the comments. A cut text ends in `…` and comes with `descriptionTruncated: true` (`bodyTruncated: true` on a comment): read that issue with `id` for the whole text.
 
 **Profiles:** full, worker, readonly
 

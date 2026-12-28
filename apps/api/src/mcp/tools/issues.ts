@@ -43,6 +43,7 @@ import { strictObject, textEdits } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
+  briefText,
   compactIssue,
   compactIssues,
   compactObject,
@@ -82,6 +83,12 @@ export const LIST_ISSUES_LIMIT = 25;
 
 /** Most issues one `get_issue` call reads with `ids`. */
 export const MAX_BATCH_GET = 20;
+
+/** Above this many `ids`, `get_issue` answers `brief` unless told otherwise. */
+const BRIEF_ABOVE_IDS = 5;
+
+/** Above this `limit`, `list_issues` items carry no `descriptionSnippet`. */
+const SNIPPETS_UP_TO = 50;
 
 /** Comments `get_issue` returns when the caller does not ask for more. */
 export const DEFAULT_COMMENTS = 3;
@@ -283,7 +290,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
         limit: mcpPaginationShape.limit.describe(
-          `Default ${LIST_ISSUES_LIMIT}.`,
+          `Default ${LIST_ISSUES_LIMIT}. Above ${SNIPPETS_UP_TO}: no descriptionSnippet.`,
         ),
       },
     },
@@ -299,8 +306,12 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
             ? resolveUpdatedAfter(updatedAfter)
             : undefined,
         });
+        const items = compactIssues(db, page.items);
+        if (limit && limit > SNIPPETS_UP_TO) {
+          for (const item of items) delete item.descriptionSnippet;
+        }
         return toolResult({
-          items: compactIssues(db, page.items),
+          items,
           ...compactObject({ nextCursor: page.nextCursor }),
         });
       }),
@@ -310,7 +321,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     "get_issue",
     {
       annotations: READ_ONLY,
-      description: `Get one issue (id) with its full markdown description, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }. \`include\` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.`,
+      description: `Get one issue (id) with its full markdown description, or up to ${MAX_BATCH_GET} (ids) as { items, notFound }. \`include\` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones. More than ${BRIEF_ABOVE_IDS} ids default to brief.`,
       inputSchema: {
         id: z.string().optional().describe("Issue identifier (ABC-123)."),
         ids: z
@@ -320,17 +331,27 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .optional()
           .describe("Several identifiers or ids; unknown ones go to notFound."),
         include: z.array(z.enum(INCLUDES)).optional(),
+        brief: z
+          .boolean()
+          .optional()
+          .describe(
+            "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+          ),
         ...commentsPageShape,
       },
     },
-    ({ id, ids, include, commentsLimit, commentsCursor }) =>
+    ({ id, ids, include, brief, commentsLimit, commentsCursor }) =>
       runLogged(ctx, "get_issue", () => {
         if ((id === undefined) === (ids === undefined)) {
           return toolError(
             "Pass exactly one of 'id' or 'ids': id reads one issue, ids up to 20.",
           );
         }
-        const page = { limit: commentsLimit, cursor: commentsCursor };
+        const page = {
+          limit: commentsLimit,
+          cursor: commentsCursor,
+          brief: brief ?? (ids !== undefined && ids.length > BRIEF_ABOVE_IDS),
+        };
         if (ids) {
           return toolResult(
             readIssues(ids, include ?? ["relations", "children"], page),
@@ -457,7 +478,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
   function readIssues(
     ids: string[],
     include: IssueInclude[],
-    page: CommentsPage,
+    page: DetailOptions,
   ) {
     // Case-insensitive: identifiers are, and stored ULIDs are upper case,
     // so a lower-case ULID matches upper-cased (see `findIssues`).
@@ -638,6 +659,9 @@ const nonEmpty = <T extends Record<string, unknown>>(obj: T) =>
 /** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
 export type CommentsPage = { limit?: number; cursor?: string };
 
+/** `brief` cuts the description and comment bodies, and pages 1 comment by default. */
+type DetailOptions = CommentsPage & { brief?: boolean };
+
 /**
  * One page of an issue's comments, counted back from the newest (by
  * `createdAt`, then id) and returned oldest first, with the total. Replies
@@ -716,15 +740,16 @@ function detailSections(include: readonly IssueInclude[]): IssueInclude[] {
  * the whole batch). `issue` comes from `services.issues.get` with
  * `detailSections(include)`: comments and attachments are read here, the
  * attachments once for both sections. Comments are one page
- * (`commentsPage`, default the 3 newest) plus the total and a cursor to
- * older ones; REST and the dashboard still get every comment.
+ * (`limit` and `cursor`, default the 3 newest) plus the total and a cursor to
+ * older ones; REST and the dashboard still get every comment. `brief` cuts
+ * the texts and defaults to the newest comment alone.
  */
 export function presentIssueDetail(
   db: Db,
   issue: IssueDetail,
   include: readonly IssueInclude[],
   refs: ReturnType<typeof loadRefs>,
-  commentsPage: CommentsPage = {},
+  { brief, limit, cursor }: DetailOptions = {},
 ) {
   const withComments = include.includes("comments");
   const withAttachments = include.includes("attachments");
@@ -740,22 +765,28 @@ export function presentIssueDetail(
     }
   }
   const page = withComments
-    ? pageComments(db, issue.id, commentsPage)
+    ? pageComments(db, issue.id, {
+        cursor,
+        limit: limit ?? (brief && !cursor ? 1 : DEFAULT_COMMENTS),
+      })
     : undefined;
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
     ...item,
-    description: issue.description,
+    ...(brief
+      ? briefText({ description: issue.description }, "description")
+      : { description: issue.description }),
     createdBy: issue.createdBy,
     createdAt: issue.createdAt,
     startedAt: issue.startedAt,
     completedAt: issue.completedAt,
     canceledAt: issue.canceledAt,
     commentCount: page?.total,
-    comments: page?.comments.map((c) =>
-      presentComment(c, filesByComment.get(c.id) ?? []),
-    ),
+    comments: page?.comments.map((c) => {
+      const comment = presentComment(c, filesByComment.get(c.id) ?? []);
+      return brief ? briefText(comment, "body") : comment;
+    }),
     commentsNextCursor: page?.nextCursor,
     attachments: withAttachments ? files.map(presentAttachment) : undefined,
     children: include.includes("children")

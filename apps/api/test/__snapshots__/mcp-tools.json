@@ -518,7 +518,7 @@
   },
   {
     "name": "get_issue",
-    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
+    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones. More than 5 ids default to brief.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -547,6 +547,10 @@
               "relations"
             ]
           }
+        },
+        "brief": {
+          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+          "type": "boolean"
         },
         "commentsLimit": {
           "description": "Default 3.",
@@ -805,7 +809,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Default 25.",
+          "description": "Default 25. Above 50: no descriptionSnippet.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250

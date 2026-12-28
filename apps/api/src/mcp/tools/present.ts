@@ -28,17 +28,41 @@ export function compactObject<T extends Record<string, unknown>>(
 
 const SNIPPET_CHARS = 100;
 
+/** How much of a description or comment body a `brief` read keeps. */
+const BRIEF_CHARS = 500;
+
 /**
- * First line-collapsed chunk of a description, for list views. The cut never
- * splits a surrogate pair (an emoji straddling it is left out whole).
+ * The first `max` characters of `text`, ending in "…" when anything was cut.
+ * The cut never splits a surrogate pair (an emoji straddling it is left out
+ * whole).
  */
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  const cut = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
+  return `${text.slice(0, cut).trimEnd()}…`;
+}
+
+/** First line-collapsed chunk of a description, for list views. */
 export function descriptionSnippet(description: string): string {
-  const flat = description.replace(/\s+/g, " ").trim();
-  if (flat.length <= SNIPPET_CHARS) return flat;
-  const last = flat.charCodeAt(SNIPPET_CHARS - 1);
-  const cut =
-    last >= 0xd800 && last <= 0xdbff ? SNIPPET_CHARS - 1 : SNIPPET_CHARS;
-  return `${flat.slice(0, cut).trimEnd()}…`;
+  return cutText(description.replace(/\s+/g, " ").trim(), SNIPPET_CHARS);
+}
+
+/**
+ * `item` with its text field cut for a `brief` read. A cut one also gets
+ * `<field>Truncated: true`, so it is never mistaken for the whole text.
+ */
+export function briefText(
+  item: Record<string, unknown>,
+  field: string,
+): Record<string, unknown> {
+  const text = item[field];
+  if (typeof text !== "string" || text.length <= BRIEF_CHARS) return item;
+  return {
+    ...item,
+    [field]: cutText(text, BRIEF_CHARS),
+    [`${field}Truncated`]: true,
+  };
 }
 
 /** Human-readable references for a batch of issues, loaded with a handful of queries. */
