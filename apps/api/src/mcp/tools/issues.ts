@@ -1,6 +1,7 @@
 import {
   type Actor,
   type IssueInclude,
+  isUnresolvedIssueStatus,
   mcpPaginationShape,
   ServiceError,
 } from "@traccia/shared";
@@ -34,6 +35,7 @@ import { resolveProject } from "../../service/projects.js";
 import {
   patchBlockersTx,
   patchRelatedTx,
+  type RelatedIssue,
   type RelationPatch,
 } from "../../service/relations.js";
 import { findMatches } from "../../service/search.js";
@@ -351,7 +353,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .boolean()
           .optional()
           .describe(
-            "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+            "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); relations as identifiers; false = full.",
           ),
         ...commentsPageShape,
       },
@@ -659,6 +661,15 @@ export function relationItem(r: {
   return { identifier: r.identifier, title: r.title, status: r.status };
 }
 
+/**
+ * The blockers still open, as `list_issues` names them: a `brief` read lists
+ * relations without their status. Empty unless relations were loaded.
+ */
+const openBlockers = (issue: IssueDetail) =>
+  issue.relations.blockedBy
+    .filter((b) => isUnresolvedIssueStatus(b.status))
+    .map((b) => b.identifier);
+
 /** A sub-issue in `get_issue`: enough to pick one; get_issue it for the rest. */
 function childItem(c: Issue) {
   return compactObject({
@@ -675,7 +686,7 @@ const nonEmpty = <T extends Record<string, unknown>>(obj: T) =>
 /** Which page of comments `get_issue` returns: `cursor` is a previous `commentsNextCursor`. */
 export type CommentsPage = { limit?: number; cursor?: string };
 
-/** `brief` cuts the description and comment bodies, and pages 1 comment by default. */
+/** `brief`: see `presentIssueDetail`. */
 type DetailOptions = CommentsPage & { brief?: boolean };
 
 /**
@@ -758,7 +769,8 @@ function detailSections(include: readonly IssueInclude[]): IssueInclude[] {
  * attachments once for both sections. Comments are one page
  * (`limit` and `cursor`, default the 3 newest) plus the total and a cursor to
  * older ones; REST and the dashboard still get every comment. `brief` cuts
- * the texts and defaults to the newest comment alone.
+ * the texts, defaults to the newest comment alone, leaves out who created the
+ * issue and its dates except `updatedAt`, and lists relations as identifiers.
  */
 export function presentIssueDetail(
   db: Db,
@@ -786,6 +798,8 @@ export function presentIssueDetail(
         limit: limit ?? (brief && !cursor ? 1 : DEFAULT_COMMENTS),
       })
     : undefined;
+  const relation = (r: RelatedIssue) =>
+    brief ? r.identifier : relationItem(r);
   // Full text replaces the list snippet.
   const { descriptionSnippet: _s, ...item } = compactIssue(issue, refs);
   return compactObject({
@@ -793,11 +807,15 @@ export function presentIssueDetail(
     ...(brief
       ? briefText({ description: issue.description }, "description")
       : { description: issue.description }),
-    createdBy: issue.createdBy,
-    createdAt: issue.createdAt,
-    startedAt: issue.startedAt,
-    completedAt: issue.completedAt,
-    canceledAt: issue.canceledAt,
+    ...(brief
+      ? { blockedBy: openBlockers(issue) }
+      : {
+          createdBy: issue.createdBy,
+          createdAt: issue.createdAt,
+          startedAt: issue.startedAt,
+          completedAt: issue.completedAt,
+          canceledAt: issue.canceledAt,
+        }),
     commentCount: page?.total,
     comments: page?.comments.map((c) => {
       const comment = presentComment(c, filesByComment.get(c.id) ?? []);
@@ -811,9 +829,9 @@ export function presentIssueDetail(
     relations: include.includes("relations")
       ? nonEmpty(
           compactObject({
-            blockedBy: issue.relations.blockedBy.map(relationItem),
-            blocks: issue.relations.blocks.map(relationItem),
-            related: issue.relations.related.map(relationItem),
+            blockedBy: issue.relations.blockedBy.map(relation),
+            blocks: issue.relations.blocks.map(relation),
+            related: issue.relations.related.map(relation),
           }),
         )
       : undefined,

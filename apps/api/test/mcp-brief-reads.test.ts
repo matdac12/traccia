@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { call, startMcp } from "./helpers/mcp-client.js";
 
-// get_issue `brief` and list_issues without snippets on big pages (TRC-220).
+// get_issue `brief` (TRC-220, TRC-223).
 
 let app: Awaited<ReturnType<typeof startMcp>>;
 afterEach(() => app.close());
@@ -39,7 +39,7 @@ function expectCut(text: string, full: string) {
 }
 
 describe("get_issue brief", () => {
-  it("is the default above 5 ids: descriptions cut and marked, everything else as in full", async () => {
+  it("is the default above 5 ids: descriptions cut and marked", async () => {
     const get = await setup();
     const brief = await get({ ids: ids(6) });
     const full = await get({ ids: ids(6), brief: false });
@@ -47,8 +47,16 @@ describe("get_issue brief", () => {
     expect(full.text).not.toContain("Truncated");
     brief.data.items.forEach((item: any, i: number) => {
       const { description, descriptionTruncated, ...rest } = item;
-      const { description: whole, ...fullRest } = full.data.items[i];
-      expect(rest).toEqual(fullRest);
+      // Leaner than full (TRC-223): checked on their own below.
+      const {
+        description: whole,
+        createdBy: _by,
+        createdAt: _at,
+        relations: _relations,
+        ...fullRest
+      } = full.data.items[i];
+      const { relations: _identifiers, blockedBy: _open, ...same } = rest;
+      expect(same).toEqual(fullRest);
       if (i === 1) {
         // Short text comes whole and unmarked.
         expect(description).toBe("short\n\ntext");
@@ -60,10 +68,52 @@ describe("get_issue brief", () => {
     });
     expect(brief.data.items[0]).toMatchObject({
       children: [{ identifier: "ALP-7" }],
-      relations: { blockedBy: [{ identifier: "ALP-2" }] },
+      relations: { blockedBy: ["ALP-2"] },
     });
     expect(brief.data.items[0]).not.toHaveProperty("comments");
     expect(brief.data.items[0]).not.toHaveProperty("commentCount");
+  });
+
+  it("leaves out who and when, and lists relations as identifiers", async () => {
+    const get = await setup();
+    const { issues, relations } = app.services;
+    relations.addBlocker("you", "ALP-3", "ALP-1");
+    relations.addBlocker("you", "ALP-1", "ALP-4");
+    relations.addRelated("you", "ALP-1", "ALP-5");
+    issues.update("you", "ALP-1", { status: "in_progress" });
+    issues.update("you", "ALP-3", { status: "done" });
+    const dropped = ["createdBy", "createdAt", "startedAt", "completedAt"];
+
+    const brief = (await get({ id: "ALP-1", brief: true })).data;
+    const { data } = await get({ ids: ["ALP-3"], brief: true });
+    for (const field of [...dropped, "canceledAt"]) {
+      expect(brief, field).not.toHaveProperty(field);
+      expect(data.items[0], field).not.toHaveProperty(field);
+    }
+    expect(brief.updatedAt).toEqual(expect.any(String));
+    expect(brief.children).toEqual([
+      { identifier: "ALP-7", title: "T7", status: "backlog" },
+    ]);
+    expect(brief.relations).toEqual({
+      blockedBy: ["ALP-2", "ALP-3"],
+      blocks: ["ALP-4"],
+      related: ["ALP-5"],
+    });
+    // The statuses are gone, so the open blockers are named on their own.
+    expect(brief.blockedBy).toEqual(["ALP-2"]);
+
+    const full = (await get({ id: "ALP-1" })).data;
+    expect(full).toMatchObject({
+      createdBy: "you",
+      createdAt: expect.any(String),
+      startedAt: expect.any(String),
+    });
+    expect(full.relations.blockedBy).toEqual([
+      { identifier: "ALP-2", title: "T2", status: "backlog" },
+      { identifier: "ALP-3", title: "T3", status: "done" },
+    ]);
+    expect(full).not.toHaveProperty("blockedBy");
+    expect((await get({ id: "ALP-1", brief: false })).data).toEqual(full);
   });
 
   it("stays full for id and up to 5 ids, unless brief: true", async () => {

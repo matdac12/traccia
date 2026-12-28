@@ -549,7 +549,7 @@
           }
         },
         "brief": {
-          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); relations as identifiers; false = full.",
           "type": "boolean"
         },
         "commentsLimit": {
