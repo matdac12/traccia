@@ -44,7 +44,7 @@ export const RETURNS: Record<string, string> = {
   get_memory:
     "Pass exactly one of `id` or `ids`. With `id`: a memory with the full markdown `body` (fields as in `list_memories`), returned even when superseded. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape, in first-seen order. Ids match case-insensitively and a repeated id comes back once; `notFound` lists the unknown or deleted ids as given.",
   save_memory:
-    "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.",
+    "`{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. `bodyEdits` follow the rules of `save_issue`'s `descriptionEdits` (1 to 20, applied in order to the stored body, each `oldText` matching exactly once, or nothing is saved). Read the memory with `get_memory`.",
   list_documents:
     "`{ items, nextCursor? }`. Each document: `id`, `project` (key), `filename`, `mimeType`, `sizeBytes`, `description`, `url`, `createdBy`, `createdAt`, `updatedAt`, `deleted`. `query` matches words in the filename or description; with `includeDeleted` it is a plain substring match instead.",
   get_document:
@@ -52,7 +52,7 @@ export const RETURNS: Record<string, string> = {
   create_document:
     "`{ id, filename, url, markdown, updatedAt }`: `filename` as stored, and `markdown` a snippet to paste into an issue or comment. Read the rest with `get_document`.",
   update_document:
-    "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
+    "`{ id, updatedAt }`; the `id` and `url` stay the same. `content` and `contentEdits` are refused for binary types. `contentEdits` follow the rules of `save_issue`'s `descriptionEdits` (1 to 20, applied in order to the stored text, each `oldText` matching exactly once, or nothing is saved). Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.",
   restore:
     "`{ type, id, batch, counts }`: everything deleted in the same action comes back. `counts` has only the non-zero kinds, e.g. `{ issues: 1, comments: 2 }`.",
   delete:

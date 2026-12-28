@@ -1,5 +1,9 @@
 import { Readable } from "node:stream";
-import { type Actor, ServiceError } from "@traccia/shared";
+import {
+  type Actor,
+  descriptionEditsSchema,
+  ServiceError,
+} from "@traccia/shared";
 import { and, eq, isNull, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { attachments, documents, projects } from "../db/schema.js";
@@ -24,6 +28,7 @@ import {
 import { resolveProject } from "./projects.js";
 import { documentMatchesCondition } from "./search.js";
 import { indexDocument } from "./search-index.js";
+import { applyTextEdits, assertTextOrEdits } from "./text-edits.js";
 import {
   createTrashService,
   type DeleteResult,
@@ -57,6 +62,8 @@ export const updateDocumentInputSchema = z.object({
   description: descriptionSchema.optional(),
   /** New UTF-8 text, replacing the bytes of a text document in place. */
   content: z.string().optional(),
+  /** Partial edits to the stored text; never together with `content`. */
+  contentEdits: descriptionEditsSchema.optional(),
   expectedUpdatedAt: z.string().min(1).optional(),
 });
 export type UpdateDocumentInput = z.input<typeof updateDocumentInputSchema>;
@@ -198,7 +205,7 @@ export function createDocumentsService(ctx: ServiceContext) {
     return ctx.storage;
   };
 
-  return {
+  const service = {
     /**
      * Validates and stores the bytes (allowlisted MIME type, content sniffing,
      * 10 MiB cap), then records the document. Content-addressed: if the project
@@ -316,17 +323,19 @@ export function createDocumentsService(ctx: ServiceContext) {
      * attachment row (live or deleted) still points at it. A failed write
      * leaves the old row and file untouched. `updatedAt` always advances, so a
      * reused `expectedUpdatedAt` conflicts even within one millisecond.
+     * `contentEdits` never overwrite another write: if the stored text changed
+     * between the read and the commit, they are applied again to the new text.
      */
     async update(id: string, input: UpdateDocumentInput): Promise<Document> {
-      const { expectedUpdatedAt, content, ...raw } = parseInput(
-        updateDocumentInputSchema,
-        input,
-      );
+      const data = parseInput(updateDocumentInputSchema, input);
+      assertTextOrEdits(data, "content", "contentEdits");
+      const { expectedUpdatedAt, content, contentEdits, ...raw } = data;
       const patch = definedOnly({
         filename: raw.filename && sanitizeFilename(raw.filename),
         description: raw.description,
       });
-      if (Object.keys(patch).length === 0 && content === undefined) {
+      const newText = content !== undefined || contentEdits !== undefined;
+      if (Object.keys(patch).length === 0 && !newText) {
         throw new ServiceError("validation_error", "No fields to update");
       }
       const checkFresh = (doc: DocumentRecord) => {
@@ -339,7 +348,7 @@ export function createDocumentsService(ctx: ServiceContext) {
         }
       };
 
-      if (content === undefined) {
+      if (!newText) {
         return ctx.write((tx) => {
           const doc = findRecord(tx, id);
           checkFresh(doc);
@@ -364,19 +373,33 @@ export function createDocumentsService(ctx: ServiceContext) {
           `Only text/markdown, text/plain and application/json documents can be edited in place; this one is ${current.mimeType}. Create a new document instead.`,
         );
       }
+      let text = content ?? "";
+      /** The stored text the edits were applied to. */
+      let editedSha256: string | undefined;
+      if (contentEdits) {
+        const { record, stream } = await service.openFile(id);
+        const bytes = Buffer.concat(await stream.toArray());
+        text = applyTextEdits(bytes.toString("utf8"), contentEdits, {
+          field: "contentEdits",
+          text: "content",
+          reread: "document with get_document",
+        });
+        editedSha256 = record.sha256;
+      }
       const key = generateStorageKey();
       const upload = await storeBytes(
         storage,
         key,
-        Buffer.from(content, "utf8"),
+        Buffer.from(text, "utf8"),
         current.mimeType,
       );
 
-      let result: { row: DocumentRecord; orphan: string | null };
+      let result: { row: DocumentRecord; orphan: string | null } | null;
       try {
         result = ctx.write((tx) => {
           const doc = findRecord(tx, id);
           checkFresh(doc);
+          if (editedSha256 && doc.sha256 !== editedSha256) return null;
           const twin = tx
             .select({ storageKey: documents.storageKey })
             .from(documents)
@@ -411,9 +434,11 @@ export function createDocumentsService(ctx: ServiceContext) {
         await storage.delete(key).catch(() => {});
         throw err;
       }
-      if (result.row.storageKey !== key) {
+      if (result?.row.storageKey !== key) {
         await storage.delete(key).catch(() => {});
       }
+      // Another write changed the text meanwhile: edit that text instead.
+      if (!result) return service.update(id, input);
       // Best-effort: a leftover object is harmless, a failed update is not.
       if (result.orphan) await storage.delete(result.orphan).catch(() => {});
       return toDocument(result.row);
@@ -471,6 +496,7 @@ export function createDocumentsService(ctx: ServiceContext) {
       return trash.purge(actor, "document", id);
     },
   };
+  return service;
 }
 
 export type DocumentsService = ReturnType<typeof createDocumentsService>;

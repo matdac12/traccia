@@ -44,10 +44,11 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   create_attachment: CREATE,
   save_memory: CREATE,
   create_document: CREATE,
+  // Not idempotent since contentEdits: a repeat can apply the edit twice.
+  update_document: CREATE,
   save_project: CREATE,
   save_milestone: CREATE,
   save_issue_label: CREATE,
-  update_document: IDEMPOTENT_WRITE,
   restore: IDEMPOTENT_WRITE,
   delete: DELETE,
 };

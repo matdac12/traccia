@@ -421,6 +421,46 @@ describe("documents: in-place text content", () => {
     expect(read(dir, key)).toBe("v1");
   });
 
+  it("contentEdits re-applies on the new text when another write lands first", async () => {
+    // Between this edit's read and its commit, `race` runs once.
+    let race: (() => Promise<unknown>) | undefined;
+    const { services, make, dir, files } = await setup({
+      wrapStorage: (s) => ({
+        put: async (...args) => {
+          const run = race;
+          race = undefined;
+          await run?.();
+          return s.put(...args);
+        },
+        get: (key) => s.get(key),
+        delete: (key) => s.delete(key),
+      }),
+    });
+    const doc = await make("a.md", "one two");
+    race = () =>
+      services.documents.update(doc.id, {
+        contentEdits: [{ oldText: "two", newText: "2" }],
+      });
+    await services.documents.update(doc.id, {
+      contentEdits: [{ oldText: "one", newText: "1" }],
+    });
+    const stored = read(dir, services.documents.getRecord(doc.id).storageKey);
+    expect(stored).toBe("1 2");
+    expect(files()).toHaveLength(1);
+
+    // The text this edit targets is gone by the time it would commit.
+    race = () => services.documents.update(doc.id, { content: "rewritten" });
+    await expect(
+      services.documents.update(doc.id, {
+        contentEdits: [{ oldText: "1", newText: "one" }],
+      }),
+    ).rejects.toThrow("contentEdits[0]: oldText has 0 matches");
+    expect(read(dir, services.documents.getRecord(doc.id).storageKey)).toBe(
+      "rewritten",
+    );
+    expect(files()).toHaveLength(1);
+  });
+
   it("openFile follows an in-place edit that replaced the object mid-read", async () => {
     // The first read is overtaken by an edit: the reader holds the old key,
     // which the edit deletes after commit.

@@ -48,6 +48,13 @@ export function strictObject<S extends z.ZodRawShape>(
   });
 }
 
+/** Partial text edits (`descriptionEdits`, `contentEdits`, `bodyEdits`). */
+export const textEdits = z
+  .array(strictObject({ oldText: z.string().min(1), newText: z.string() }))
+  .min(1)
+  .max(20)
+  .optional();
+
 /**
  * Trims a tool's JSON Schema in place for `tools/list`: the top-level
  * `$schema` (the same URL on every tool) and `additionalProperties` (strict

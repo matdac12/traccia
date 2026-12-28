@@ -313,3 +313,9 @@ Server time only: every MCP answer stays byte for byte the same, with no migrati
 - **Saves answer from the saved row**: `save_issue` and `batch_create_issues` no longer read the issue again after the write; `list_issue_labels` looks a project name up once per call.
 
 `pnpm --filter api bench:mcp` times the hot calls through the real route on an in-memory fixture (`--dump <file>` writes normalized answers to diff two versions). Medians of 3 runs on one Windows laptop, 200 calls each: `save_comment` 2.3 → 1.1 ms, `tools/list` 3.2 → 0.5 ms, `get_issue` with 20 `ids` 12.7 → 2.2 ms, `get_issue` on an issue with 172 comments 3.1 → 1.8 ms.
+
+### Usage pass
+
+A month of real calls showed where agents still spend text and turns. MCP only; REST, the dashboard and the desktop app keep their behavior.
+
+- **Partial edits for documents and memories**: `update_document` takes `contentEdits` and `save_memory` takes `bodyEdits`, with the rules of `descriptionEdits` (1 to 20 `{ oldText, newText }`, in order, each matching exactly once, never with the full text). They apply to the text stored at the moment of the write, so two edits close together both survive. `update_document` is no longer annotated idempotent: repeating an edit can apply it twice.

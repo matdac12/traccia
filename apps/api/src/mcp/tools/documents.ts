@@ -11,6 +11,7 @@ import {
 import { ValidationError } from "../../service/errors.js";
 import { StorageNotFoundError } from "../../storage/index.js";
 import { toolResult } from "../errors.js";
+import { textEdits } from "../schema.js";
 import type { McpContext } from "../server.js";
 import {
   type AttachmentToolDeps,
@@ -21,12 +22,7 @@ import {
   markdownFor,
   readAll,
 } from "./attachments.js";
-import {
-  CREATE_OR_UPDATE,
-  defineTool,
-  IDEMPOTENT_WRITE,
-  READ_ONLY,
-} from "./helpers.js";
+import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
 import { ack, compactObject } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
@@ -121,14 +117,19 @@ export function registerDocumentTools(
     },
   );
 
+  /** Rethrows a file missing from storage as an error the agent can read. */
+  const explainMissing = (err: unknown): never => {
+    if (!(err instanceof StorageNotFoundError)) throw err;
+    throw new ValidationError("Document file is missing from storage");
+  };
+
   /** The current bytes and the record they belong to (it may be newer than the caller's). */
   const readFile = async (id: string) => {
     try {
       const { record, stream } = await documents.openFile(id);
       return { record, bytes: await readAll(stream) };
     } catch (err) {
-      if (!(err instanceof StorageNotFoundError)) throw err;
-      throw new ValidationError("Document file is missing from storage");
+      return explainMissing(err);
     }
   };
 
@@ -253,7 +254,8 @@ export function registerDocumentTools(
     ctx,
     "update_document",
     "Rename, re-describe and/or replace a text document's content in place (id and url stay the same; binary files never change). expectedUpdatedAt fails on concurrent edits.",
-    IDEMPOTENT_WRITE,
+    // Not idempotent: repeating a contentEdits call can apply the edit twice.
+    CREATE_OR_UPDATE,
     {
       id: z.string().min(1).describe("Document id."),
       filename: z.string().optional(),
@@ -264,8 +266,12 @@ export function registerDocumentTools(
         .describe(
           "Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable.",
         ),
+      contentEdits: textEdits.describe(
+        "Not with content: edits the text, like save_issue descriptionEdits.",
+      ),
       expectedUpdatedAt: z.string().optional(),
     },
-    async ({ id, ...patch }) => ack(await documents.update(id, patch)),
+    async ({ id, ...patch }) =>
+      ack(await documents.update(id, patch).catch(explainMissing)),
   );
 }

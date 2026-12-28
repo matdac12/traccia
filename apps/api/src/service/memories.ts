@@ -1,4 +1,8 @@
-import { type Actor, ServiceError } from "@traccia/shared";
+import {
+  type Actor,
+  descriptionEditsSchema,
+  ServiceError,
+} from "@traccia/shared";
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { memories, projects } from "../db/schema.js";
@@ -15,6 +19,7 @@ import {
 import { resolveProject } from "./projects.js";
 import { memoryMatchesCondition } from "./search.js";
 import { indexMemory } from "./search-index.js";
+import { applyTextEdits, assertTextOrEdits } from "./text-edits.js";
 import {
   createTrashService,
   type DeleteResult,
@@ -54,6 +59,8 @@ export const saveMemoryInputSchema = z.object({
   project: z.string().min(1).optional(),
   title: titleSchema.optional(),
   body: bodySchema.optional(),
+  /** Partial body edits, on update only; never together with `body`. */
+  bodyEdits: descriptionEditsSchema.optional(),
   tags: tagsSchema.optional(),
   /** The live memory of the same project that replaces this one; null clears it. */
   supersededBy: z.string().min(1).nullable().optional(),
@@ -158,6 +165,13 @@ export function createMemoriesService(ctx: ServiceContext) {
      */
     save(actor: Actor, input: SaveMemoryInput): Memory {
       const data = parseInput(saveMemoryInputSchema, input);
+      assertTextOrEdits(data, "body", "bodyEdits");
+      if (data.bodyEdits && !data.id) {
+        throw new ServiceError(
+          "validation_error",
+          "bodyEdits only applies when updating (save_memory with 'id'); pass 'body' to create.",
+        );
+      }
       return ctx.write((tx) => {
         const now = nowIso();
         if (!data.id) {
@@ -212,9 +226,20 @@ export function createMemoriesService(ctx: ServiceContext) {
         }
         if (data.supersededBy)
           checkSupersededBy(tx, memory.projectId, memory.id, data.supersededBy);
+        // Applied to the row as it is in this transaction; the cap holds for
+        // the edited text too.
+        const { body } = data.bodyEdits
+          ? parseInput(saveMemoryInputSchema.pick({ body: true }), {
+              body: applyTextEdits(memory.body, data.bodyEdits, {
+                field: "bodyEdits",
+                text: "body",
+                reread: "memory with get_memory",
+              }),
+            })
+          : data;
         const patch = definedOnly({
           title: data.title,
-          body: data.body,
+          body,
           tags: data.tags && JSON.stringify(data.tags),
           supersededBy: data.supersededBy,
         });

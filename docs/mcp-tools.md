@@ -219,11 +219,12 @@ Create (no id; needs project + title) or update (with id; only given fields chan
 | `project` | string | no | Project key, name or id. |
 | `title` | string | no |  |
 | `body` | string | no | Markdown; replaces the whole text. |
+| `bodyEdits` | object[] | no | Update only, not with body: like save_issue descriptionEdits. |
 | `tags` | string[] | no | Replaces the whole set. |
 | `supersededBy` | string,null | no | Id of the newer memory (same project) replacing this one; null clears. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** `{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. Read the memory with `get_memory`.
+**Returns:** `{ id, updatedAt }`; `updatedAt` is the `expectedUpdatedAt` for your next edit. `bodyEdits` follow the rules of `save_issue`'s `descriptionEdits` (1 to 20, applied in order to the stored body, each `oldText` matching exactly once, or nothing is saved). Read the memory with `get_memory`.
 
 **Profiles:** full, worker
 
@@ -286,9 +287,10 @@ Rename, re-describe and/or replace a text document's content in place (id and ur
 | `filename` | string | no |  |
 | `description` | string | no | Max 2000 chars. |
 | `content` | string | no | Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable. |
+| `contentEdits` | object[] | no | Not with content: edits the text, like save_issue descriptionEdits. |
 | `expectedUpdatedAt` | string | no |  |
 
-**Returns:** `{ id, updatedAt }`; the `id` and `url` stay the same. `content` is refused for binary types. Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
+**Returns:** `{ id, updatedAt }`; the `id` and `url` stay the same. `content` and `contentEdits` are refused for binary types. `contentEdits` follow the rules of `save_issue`'s `descriptionEdits` (1 to 20, applied in order to the stored text, each `oldText` matching exactly once, or nothing is saved). Every successful update moves `updatedAt` forward (by at least 1 ms), so the returned value is the `expectedUpdatedAt` for your next edit.
 
 **Profiles:** full, worker
 

@@ -1059,6 +1059,29 @@
           "description": "Markdown; replaces the whole text.",
           "type": "string"
         },
+        "bodyEdits": {
+          "description": "Update only, not with body: like save_issue descriptionEdits.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string",
+                "minLength": 1
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "oldText",
+              "newText"
+            ],
+            "additionalProperties": false
+          }
+        },
         "tags": {
           "description": "Replaces the whole set.",
           "type": "array",
@@ -1188,6 +1211,29 @@
           "description": "Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable.",
           "type": "string"
         },
+        "contentEdits": {
+          "description": "Not with content: edits the text, like save_issue descriptionEdits.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string",
+                "minLength": 1
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "oldText",
+              "newText"
+            ],
+            "additionalProperties": false
+          }
+        },
         "expectedUpdatedAt": {
           "type": "string"
         }
@@ -1199,7 +1245,7 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": false
     }
   }
