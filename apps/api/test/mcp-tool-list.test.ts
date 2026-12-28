@@ -73,12 +73,14 @@ const SPEC_TOOLS = [
  * TRC-212 (same steps as full): worker 17746 -> 16416 -> 16662, readonly
  * 8925 -> 8155 -> 8371. TRC-220: partial edits, worker 16662 -> 17286;
  * `batch_update_issues`, worker 17286 -> 19289; `brief`, worker 19289 -> 19499,
- * readonly 8371 -> 8581.
+ * readonly 8371 -> 8581. TRC-223 (`match`, brief relations, when to call
+ * get_project): +129 in every profile, full 22585 -> 22714, worker 19499 ->
+ * 19628, readonly 8581 -> 8710.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 22585,
-  worker: 19499,
-  readonly: 8581,
+  full: 22714,
+  worker: 19628,
+  readonly: 8710,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 

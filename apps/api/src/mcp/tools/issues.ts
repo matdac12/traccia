@@ -91,7 +91,7 @@ export const MAX_BATCH_GET = 20;
 /** Above this many `ids`, `get_issue` answers `brief` unless told otherwise. */
 const BRIEF_ABOVE_IDS = 5;
 
-/** Above this `limit`, `list_issues` items carry no `descriptionSnippet` or `match`. */
+/** With more items than this returned, `list_issues` items carry no `descriptionSnippet` or `match`. */
 const SNIPPETS_UP_TO = 50;
 
 /** Comments `get_issue` returns when the caller does not ask for more. */
@@ -296,7 +296,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
         limit: mcpPaginationShape.limit.describe(
-          `Default ${LIST_ISSUES_LIMIT}. Above ${SNIPPETS_UP_TO}: no descriptionSnippet or match.`,
+          `Default ${LIST_ISSUES_LIMIT}. Over ${SNIPPETS_UP_TO} items returned: no descriptionSnippet or match.`,
         ),
       },
     },
@@ -313,7 +313,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
             : undefined,
         });
         const items = compactIssues(db, page.items);
-        const withText = !limit || limit <= SNIPPETS_UP_TO;
+        const withText = items.length <= SNIPPETS_UP_TO;
         const matches =
           withText && query
             ? findMatches(

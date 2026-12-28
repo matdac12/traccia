@@ -30,3 +30,4 @@ All notable changes to Traccia are recorded here. The format follows [Keep a Cha
 - MCP `list_issues` with `query` returns `match` (`in`: `issue` or `comment`, and the `text` around the hit) instead of `descriptionSnippet`.
 - Shorter MCP server instructions: at most 700 characters, 300 for the opening, without what the tool descriptions already say.
 - MCP `get_issue` with `brief` leaves out `createdBy` and every date but `updatedAt`, lists relations as identifiers, and names the open blockers in `blockedBy`.
+- MCP `list_issues` drops `descriptionSnippet` and `match` only when more than 50 items come back, not whenever `limit` is above 50.

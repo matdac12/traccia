@@ -809,7 +809,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Default 25. Above 50: no descriptionSnippet or match.",
+          "description": "Default 25. Over 50 items returned: no descriptionSnippet or match.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250

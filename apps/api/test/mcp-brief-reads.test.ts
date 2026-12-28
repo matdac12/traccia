@@ -164,16 +164,3 @@ describe("get_issue brief", () => {
     expect(data.description).toBe(`${"x".repeat(499)}…`);
   });
 });
-
-it("list_issues leaves out descriptionSnippet when limit is above 50", async () => {
-  await setup();
-  const agent = await app.connect("agent");
-  const list = async (limit?: number) =>
-    (await call(agent, "list_issues", { project: "ALP", limit })).data.items;
-  expect((await list())[0].descriptionSnippet).toContain("Title");
-  const at50 = await list(50);
-  expect(at50[0]).toHaveProperty("descriptionSnippet");
-  expect(await list(51)).toEqual(
-    at50.map(({ descriptionSnippet: _s, ...item }: any) => item),
-  );
-});

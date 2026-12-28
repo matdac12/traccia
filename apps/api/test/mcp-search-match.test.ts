@@ -134,3 +134,38 @@ describe("list_issues query match", () => {
     expect(blank.items[0]).not.toHaveProperty("match");
   });
 });
+
+describe("large list_issues pages", () => {
+  async function many(n: number) {
+    const s = await setup();
+    for (let i = 1; i <= n; i++) {
+      s.issues.create("you", {
+        project: "ALP",
+        title: `T${i}`,
+        description: "a zebra",
+      });
+    }
+    return s.list;
+  }
+
+  it("keep the snippet or match when a limit of 100 returns up to 50 items", async () => {
+    const list = await many(50);
+    const plain = await list({ limit: 100 });
+    expect(plain.items).toHaveLength(50);
+    expect(plain.items[0].descriptionSnippet).toBe("a zebra");
+    const found = await list({ limit: 100, query: "zebra" });
+    expect(found.items[0].match).toEqual({ in: "issue", text: "a zebra" });
+  });
+
+  it("drop the snippet and match when more than 50 items come back", async () => {
+    const list = await many(51);
+    for (const query of [undefined, "zebra"]) {
+      const { items } = await list({ limit: 100, query });
+      expect(items).toHaveLength(51);
+      for (const item of items) {
+        expect(item).not.toHaveProperty("descriptionSnippet");
+        expect(item).not.toHaveProperty("match");
+      }
+    }
+  });
+});
