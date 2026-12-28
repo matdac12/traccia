@@ -236,6 +236,19 @@ describe("MCP issue tools", () => {
     expect(self.text).toContain("related to itself");
   });
 
+  it("takes an empty expectedUpdatedAt as no check", async () => {
+    const { connect } = await start();
+    const call = await connect("agent");
+    await call("save_issue", { title: "t", project: "ALP" });
+    const ok = await saveThenGet(call, {
+      id: "ALP-1",
+      title: "mine",
+      expectedUpdatedAt: "",
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.data.title).toBe("mine");
+  });
+
   it("rejects a stale expectedUpdatedAt and accepts the current one", async () => {
     const { connect } = await start();
     const call = await connect("agent");

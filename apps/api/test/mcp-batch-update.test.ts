@@ -207,6 +207,15 @@ describe("batch_update_issues", () => {
     expect(get("ALP-2").title).toBe("Again");
   });
 
+  it("takes an empty expectedUpdatedAt as no check, like save_issue", async () => {
+    const { batch, get } = await setup();
+    const res = await batch([
+      { id: "ALP-1", title: "A", expectedUpdatedAt: "" },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(get("ALP-1").title).toBe("A");
+  });
+
   it("takes 1 to 50 items, each with an id and only save_issue's fields", async () => {
     const { batch, get } = await setup(51);
     const all = Array.from({ length: 51 }, (_, i) => ({

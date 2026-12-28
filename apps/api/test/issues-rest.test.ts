@@ -490,6 +490,20 @@ describe("optimistic concurrency (If-Match / expectedUpdatedAt)", () => {
     expect(fresh.json.status).toBe("done");
   });
 
+  it("issue PATCH: an empty expectedUpdatedAt is no check; a stale one is 409", async () => {
+    const t = setup();
+    const a = await t.mk("A");
+    const patch = (title: string, expectedUpdatedAt: string) =>
+      t.call("PATCH", `/issues/${a.identifier}`, {
+        who: "you",
+        body: { title, expectedUpdatedAt },
+      });
+    const empty = await patch("B", "");
+    expect(empty.status).toBe(200);
+    expect(empty.json.title).toBe("B");
+    expect((await patch("C", a.updatedAt)).status).toBe(409);
+  });
+
   it("project PATCH: stale is 409 with the row unchanged; fresh succeeds", async () => {
     const t = setup();
     const before = (await t.call("GET", `/projects/${t.project.id}`)).json;

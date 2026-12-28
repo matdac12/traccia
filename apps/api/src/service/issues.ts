@@ -229,16 +229,14 @@ export function applyDescriptionEdits(
 }
 
 /**
- * A stale `expectedUpdatedAt` is a `conflict`; the details carry the current one.
+ * A stale `expectedUpdatedAt` is a `conflict`; the details carry the current
+ * one. An empty one is no check.
  */
 export function assertFresh(
   issue: Issue,
   expectedUpdatedAt: string | undefined,
 ): void {
-  if (
-    expectedUpdatedAt !== undefined &&
-    expectedUpdatedAt !== issue.updatedAt
-  ) {
+  if (expectedUpdatedAt && expectedUpdatedAt !== issue.updatedAt) {
     throw new ServiceError("conflict", "Issue was modified since it was read", {
       currentUpdatedAt: issue.updatedAt,
     });
