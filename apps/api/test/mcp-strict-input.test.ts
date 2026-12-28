@@ -112,6 +112,20 @@ describe("strict tool input", () => {
     expect(res.text).toContain("Fields: oldText, newText.");
   });
 
+  // Names every object inherits must not pass for a special refusal (TRC-217).
+  it.each(["toString", "constructor"])(
+    "lists the fields for an unknown key named `%s`",
+    async (name) => {
+      const agent = await setup();
+      const res = await call(agent, "get_issue", { id: "ALP-1", [name]: 1 });
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain(
+        `Unknown field '${name}'; nothing was changed. Fields: `,
+      );
+      expect(res.text).toContain("commentsLimit");
+    },
+  );
+
   it("every tool refuses an unknown field", async () => {
     const agent = await setup();
     const { tools } = await agent.listTools();
