@@ -549,7 +549,7 @@
           }
         },
         "brief": {
-          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); relations as identifiers; false = full.",
           "type": "boolean"
         },
         "commentsLimit": {
@@ -603,7 +603,7 @@
   },
   {
     "name": "get_project",
-    "description": "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.",
+    "description": "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first when starting on a project.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -709,7 +709,7 @@
       "type": "object",
       "properties": {
         "query": {
-          "description": "Full-text search (titles, descriptions, comments).",
+          "description": "Full-text search (titles, descriptions, comments); items show the hit in match, not descriptionSnippet.",
           "type": "string"
         },
         "project": {
@@ -809,7 +809,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Default 25. Above 50: no descriptionSnippet.",
+          "description": "Default 25. Over 50 items returned: no descriptionSnippet or match.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250

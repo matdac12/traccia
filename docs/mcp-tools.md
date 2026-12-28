@@ -49,7 +49,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `query` | string | no | Full-text search (titles, descriptions, comments). |
+| `query` | string | no | Full-text search (titles, descriptions, comments); items show the hit in match, not descriptionSnippet. |
 | `project` | string | no | Project key, name or id. |
 | `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). "open" = all four unresolved. |
 | `assignee` | `agent` \| `you` \| `none` | no |  |
@@ -63,10 +63,10 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
 | `order` | `asc` \| `desc` | no | Default desc. |
 | `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
-| `limit` | integer | no | Default 25. Above 50: no descriptionSnippet. |
+| `limit` | integer | no | Default 25. Over 50 items returned: no descriptionSnippet or match. |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0). With `limit` above 50 no item carries `descriptionSnippet`.
+**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0). With a `query` that has a searchable word, each item carries `match` instead of `descriptionSnippet`: `{ in, text }`, where `in` is `issue` (title or description) or `comment` and `text` is the fragment around the hit in the best-ranked of the issue's texts (at most about 120 characters). A `query` of only spaces counts as none, so items keep `descriptionSnippet`; one of only punctuation matches nothing. When more than 50 items come back, no item carries `descriptionSnippet` or `match`.
 
 **Profiles:** full, worker, readonly
 
@@ -79,11 +79,11 @@ Get one issue (id) with its full markdown description, or up to 20 (ids) as { it
 | `id` | string | no | Issue identifier (ABC-123). |
 | `ids` | string[] | no | Several identifiers or ids; unknown ones go to notFound. |
 | `include` | `comments` \| `attachments` \| `activity` \| `children` \| `relations`[] | no |  |
-| `brief` | boolean | no | Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full. |
+| `brief` | boolean | no | Cut the description, and only the newest comment, to ~500 chars (cut text is marked); relations as identifiers; false = full. |
 | `commentsLimit` | integer | no | Default 3. |
 | `commentsCursor` | string | no | Previous commentsNextCursor: the page before it. |
 
-**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given. `brief` (default with more than 5 `ids`; `brief: false` turns it off) cuts the description to about 500 characters and, when `comments` is included, returns only the newest comment, cut the same way; an explicit `commentsLimit` or `commentsCursor` still picks the comments. A cut text ends in `…` and comes with `descriptionTruncated: true` (`bodyTruncated: true` on a comment): read that issue with `id` for the whole text.
+**Returns:** Pass exactly one of `id` or `ids`. With `id`: a compact issue with the full `description` (no snippet), plus `createdBy`, `createdAt`, `startedAt`, `completedAt`, `canceledAt` and the requested `include` sections, each omitted when empty: `comments`, `attachments`, `children` (each `{ identifier, title, status, priority? }`; `get_issue` a child for the rest), `relations` (`{ blockedBy?, blocks?, related? }`, only the non-empty lists, each item `{ identifier, title, status }`), `activity`. With `comments`: `commentCount` (all live comments) and one page of `comments`, by default the 3 newest, listed oldest first; each comment is `id`, `body`, `actor`, `parentId` (set on replies), `createdAt`, `updatedAt` (only when it differs from `createdAt`: after an edit, or a delete and restore of the issue), `attachments`. `commentsNextCursor` appears while older comments remain: pass it as `commentsCursor` for the comments before that page (any `commentsLimit`; comments added meanwhile never shift it). Deleted comments are not returned. With `ids` (up to 20): `{ items, notFound? }`, each item in that shape for the requested `include` sections (default `relations` and `children` only), the comment page applying to each item. Ids match case-insensitively; a repeated id, or an identifier and the id of the same issue, comes back once. `notFound` lists the unknown or deleted ids as given. `brief` (default with more than 5 `ids`; `brief: false` turns it off) cuts the description to about 500 characters and, when `comments` is included, returns only the newest comment, cut the same way; an explicit `commentsLimit` or `commentsCursor` still picks the comments. It also leaves out `createdBy`, `createdAt`, `startedAt`, `completedAt` and `canceledAt`, lists each of `relations` as plain identifiers and, with `relations` included, names the unresolved blockers in a top-level `blockedBy`. A cut text ends in `…` and comes with `descriptionTruncated: true` (`bodyTruncated: true` on a comment): read that issue with `id` for the whole text.
 
 **Profiles:** full, worker, readonly
 
@@ -326,7 +326,7 @@ List projects with issue counts per status.
 
 ## get_project
 
-Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.
+Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first when starting on a project.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

@@ -130,7 +130,11 @@ type Row = {
   snippet: string;
 };
 
-function runSearch(db: DbHandle, match: string, projectId?: string): Row[] {
+function runSearch(
+  db: DbHandle,
+  match: string,
+  { projectId, issueIds }: { projectId?: string; issueIds?: string[] } = {},
+): Row[] {
   // Best-ranked row first; the first row per issue wins when grouping below.
   return db.all<Row>(sql`
     SELECT i.id AS issue_id, i.identifier AS identifier, i.title AS title,
@@ -141,8 +145,45 @@ function runSearch(db: DbHandle, match: string, projectId?: string): Row[] {
     WHERE search_index MATCH ${match}
       AND i.deleted_at IS NULL
       ${projectId ? sql`AND i.project_id = ${projectId}` : sql``}
+      ${issueIds ? sql`AND s.issue_id IN ${issueIds}` : sql``}
     ORDER BY ${BM25}, i.id
   `);
+}
+
+/** One result per issue: its first, so best-ranked, row. */
+function bestPerIssue(rows: Row[]): SearchResult[] {
+  const seen = new Set<string>();
+  const grouped: SearchResult[] = [];
+  for (const r of rows) {
+    if (seen.has(r.issue_id)) continue;
+    seen.add(r.issue_id);
+    grouped.push({
+      issueId: r.issue_id,
+      identifier: r.identifier,
+      title: r.title,
+      source: r.kind,
+      snippet: parseSnippet(r.snippet),
+    });
+  }
+  return grouped;
+}
+
+/**
+ * Where `q` matches each of the given issues, by issue id, read in one query;
+ * for a list already filtered by `issueMatchesCondition`. Undefined when `q`
+ * has no searchable word.
+ */
+export function findMatches(
+  db: DbHandle,
+  q: string,
+  issueIds: string[],
+): Map<string, SearchResult> | undefined {
+  const match = buildMatchExpression(q);
+  if (!match) return undefined;
+  if (!issueIds.length) return new Map();
+  return new Map(
+    bestPerIssue(runSearch(db, match, { issueIds })).map((r) => [r.issueId, r]),
+  );
 }
 
 export function createSearchService(ctx: ServiceContext) {
@@ -176,19 +217,9 @@ export function createSearchService(ctx: ServiceContext) {
       }
       const limit = Math.min(data.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
-      const seen = new Set<string>();
-      const grouped: SearchResult[] = [];
-      for (const r of runSearch(ctx.db, match, project?.id)) {
-        if (seen.has(r.issue_id)) continue;
-        seen.add(r.issue_id);
-        grouped.push({
-          issueId: r.issue_id,
-          identifier: r.identifier,
-          title: r.title,
-          source: r.kind,
-          snippet: parseSnippet(r.snippet),
-        });
-      }
+      const grouped = bestPerIssue(
+        runSearch(ctx.db, match, { projectId: project?.id }),
+      );
       const items = grouped.slice(offset, offset + limit);
       return {
         items,

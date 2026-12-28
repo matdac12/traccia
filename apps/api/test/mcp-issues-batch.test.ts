@@ -557,14 +557,13 @@ describe("get_issue with ids (batch read)", () => {
     expect(ids(res.data.items)).toEqual(["ALP-2", "ALP-1"]);
     expect(res.data.notFound).toEqual(["ALP-99", "ALP-3"]);
     const [second, first] = res.data.items;
+    // Six ids, so the brief form.
     expect(first).toMatchObject({
       identifier: "ALP-1",
       description: "Full **A**",
-      createdBy: "you",
+      blockedBy: ["ALP-2"],
       children: [{ identifier: "ALP-2", title: "B", status: "backlog" }],
-      relations: {
-        blockedBy: [{ identifier: "ALP-2", title: "B", status: "backlog" }],
-      },
+      relations: { blockedBy: ["ALP-2"] },
     });
     expect(first.descriptionSnippet).toBeUndefined();
     // Lean default: no comments, attachments or activity.

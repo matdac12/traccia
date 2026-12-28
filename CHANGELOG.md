@@ -27,3 +27,7 @@ All notable changes to Traccia are recorded here. The format follows [Keep a Cha
 - MCP `save_project` refuses an explicit `key` that a live project already uses.
 - Saving an issue or document always moves `updatedAt` forward, so two saves in the same millisecond can no longer both pass the same `expectedUpdatedAt`.
 - Leaner MCP (23 tools, down from 32). One `delete` tool (`type`, `id`, `purge`) replaces the seven `delete_*` tools. `whoami` is gone, and the `initialize` instructions name the token's actor. `get_issue` returns the 3 newest comments with `commentCount` and pages back with `commentsCursor`, and it reads up to 20 issues with `ids`, so `list_comments` and `get_issues` are gone. Write tools answer with a compact ack (ids, status, `updatedAt`) instead of echoing what was sent. REST and the dashboard are unchanged.
+- MCP `list_issues` with a `query` that has a searchable word returns `match` (`in`: `issue` or `comment`, and the `text` around the hit) instead of `descriptionSnippet`.
+- Shorter MCP server instructions: at most 700 characters, 300 for the opening, without what the tool descriptions already say.
+- MCP `get_issue` with `brief` leaves out `createdBy` and every date but `updatedAt`, lists relations as identifiers, and names the open blockers in `blockedBy`.
+- MCP `list_issues` drops `descriptionSnippet` and `match` only when more than 50 items come back, not whenever `limit` is above 50.

@@ -78,7 +78,7 @@ export function registerProjectTools(server: McpServer, ctx: McpContext) {
     server,
     ctx,
     "get_project",
-    "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first.",
+    "Project briefing in one call: description, milestones (progress; rules only for unfinished ones), and index entries of the 50 most recently updated active memories and documents. Call it first when starting on a project.",
     READ_ONLY,
     getProjectShape,
     (args) => {

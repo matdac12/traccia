@@ -54,13 +54,11 @@ Pass `instructions` to `new McpServer({ name: "traccia", version: pkg.version },
 
 Requirements:
 
-- Total length at most **1,500 characters** (well below client limits).
-- The **first 512 characters** must be self-contained and carry the highest-signal guidance:
-  - Use `get_project` first to get project description, milestones (with rules), active memories, and documents in one call.
-  - Use `list_issues` with `status: "open"` and `unblockedOnly: true` to find ready work.
-  - Use `save_issue` with `comment` to transition status and record a note in one call; prefer `addLabels`/`removeLabels` and `addBlockedBy`/`removeBlockedBy` over full-replace arrays when editing existing issues.
-  - Use `batch_create_issues` with local `ref` keys when filing linked milestone issues, and `get_issues` to fetch several issues at once.
-  - Never invent labels (`list_issue_labels` first); pass `expectedUpdatedAt` when editing shared issues; deletes are soft (`restore` undoes them).
+- Total length at most **700 characters**, the opening paragraph at most **300** and self-contained (some clients copy it into every tool's description), for every profile. Originally 1,500 and 512; see [Leaner reads](#leaner-reads).
+- Only what helps choose the right call and what no tool description says:
+  - given an issue key, `get_issue` directly; starting on a project, `get_project`; ready work, `list_issues` with `status: "open"` and `unblockedOnly: true`;
+  - several issues at once: `get_issue` with `ids`, `batch_create_issues`, `batch_update_issues`;
+  - never invent labels; pass `expectedUpdatedAt` on issues others may be changing; durable knowledge goes in `save_memory`; deletes are soft (`full` only); the actor line.
 - Keep `instructions` in a named exported constant `MCP_SERVER_INSTRUCTIONS` so tests assert its length and presence on `initialize`.
 
 ### 2.3 Static MCP profiles
@@ -260,7 +258,7 @@ Memories remain strictly **project-scoped** (ADR 0014).
 - Update `apps/api/test/mcp-tool-list.test.ts` and `apps/api/test/__snapshots__/mcp-tools.json`:
   - Update `SPEC_TOOLS` with `batch_create_issues` and `get_issues`.
   - Deliberately update `SIZE_BASELINE_BYTES` for `full` profile and add explicit byte-size + tool-list assertions for `worker` and `readonly` profiles.
-  - Assert every registered tool carries explicit `annotations` (`openWorldHint: false`, accurate `readOnlyHint`/`destructiveHint`/`idempotentHint`) and `initialize` returns `MCP_SERVER_INSTRUCTIONS` with a self-contained opening <= 512 chars and total <= 1,500 chars.
+  - Assert every registered tool carries explicit `annotations` (`openWorldHint: false`, accurate `readOnlyHint`/`destructiveHint`/`idempotentHint`) and `initialize` returns `MCP_SERVER_INSTRUCTIONS` with a self-contained opening <= 300 chars and total <= 700 chars.
 - Verification: `pnpm check` (lint + format check + typecheck + full Vitest suites across `api`, `web`, and `desktop`) must exit `0` with zero skipped new tests.
 
 ## 8. Build order
@@ -324,3 +322,14 @@ A month of real calls showed where agents still spend text and turns. MCP only; 
 - **`list_issues` leaves out `descriptionSnippet`** when `limit` is above 50.
 
 Result: 23 → 24 tools. `tools/list` bytes per profile: `full` 19,748 → 22,585, `worker` 16,662 → 19,499, `readonly` 8,371 → 8,581. Of the 2,837 bytes on `full`, the partial edits cost 624, `batch_update_issues` 2,003 and `brief` 210.
+
+### Leaner reads
+
+A review of about 5,800 real calls: the API answers in about 1 ms, so what costs agents is the text they read. MCP only; REST, the dashboard and the desktop app keep their answers.
+
+- **`list_issues` with `query` shows the hit**: when `query` has a searchable word, items carry `match: { in: "issue" | "comment", text }` instead of `descriptionSnippet`. `text` is the full-text fragment around the hit from the issue's best-ranked row, the one REST `/v1/search` shows, without markers and at most about 120 characters. The fragments of a page come from one query; filters, order and paging are unchanged. As before, a query of only spaces counts as none (items keep `descriptionSnippet`) and one of only punctuation matches nothing.
+- **Shorter server instructions**: what the tool descriptions already say (replace and delta semantics, `descriptionEdits`, comment paging, purging) is gone, and an agent given an issue key is sent to `get_issue`, not `get_project`; the `get_project` description says the same.
+- **Leaner `brief` reads**: `get_issue` with `brief` leaves out `createdBy`, `createdAt`, `startedAt`, `completedAt` and `canceledAt`, and lists `relations` as identifiers. Since those no longer carry a status, the open blockers are named in a top-level `blockedBy`, as in `list_issues`. Full reads don't change.
+- **Large `list_issues` pages** drop `descriptionSnippet` and `match` only when more than 50 items come back, not whenever `limit` is above 50.
+
+Result: instructions in characters (total / opening): `full` 1,269 / 509 → 537 / 248, `worker` 1,120 / 469 → 495 / 248, `readonly` 466 / 160 → 206 / 206. `tools/list` bytes per profile, +129 each: `full` 22,585 → 22,714, `worker` 19,499 → 19,628, `readonly` 8,581 → 8,710.
