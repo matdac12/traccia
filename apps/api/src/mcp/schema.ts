@@ -40,7 +40,7 @@ export function strictObject<S extends z.ZodRawShape>(
   return z.strictObject(shape, {
     error: (issue) => {
       if (issue.code !== "unrecognized_keys") return undefined;
-      const special = issue.keys.find((key) => key in refusals);
+      const special = issue.keys.find((key) => Object.hasOwn(refusals, key));
       return special
         ? refusals[special]
         : unknownFieldsMessage(issue.keys, fields);
