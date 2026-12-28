@@ -62,6 +62,7 @@ export function mcpServerInstructions(
     opening,
     "",
     "- Never invent labels: list_issue_labels shows the existing ones.",
+    "- Editing an issue others may be changing: pass its last read updatedAt as expectedUpdatedAt.",
     "- Save durable project knowledge with save_memory.",
     profile === "full" && "- Deletes are soft (restore undoes them).",
     `- Writes are attributed to: ${actor}.`,

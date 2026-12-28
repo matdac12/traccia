@@ -203,15 +203,23 @@ describe("MCP server instructions", () => {
   it("leaves to the tool descriptions what they already say", async () => {
     const { tools } = await (await connect()).listTools();
     const save = tools.find((t) => t.name === "save_issue")?.description;
-    for (const rule of [
-      "REPLACE",
-      "addLabels",
-      "descriptionEdits",
-      "expectedUpdatedAt",
-    ]) {
+    for (const rule of ["REPLACE", "addLabels", "descriptionEdits"]) {
       expect(save, rule).toContain(rule);
       expect(MCP_SERVER_INSTRUCTIONS, rule).not.toContain(rule);
     }
+  });
+
+  it("tells profiles that write, below the opening, to guard against stale writes", () => {
+    for (const profile of ["full", "worker"] as const) {
+      const [opening, rest] = mcpServerInstructions("agent", profile).split(
+        "\n\n",
+      );
+      expect(opening).not.toContain("expectedUpdatedAt");
+      expect(rest).toMatch(/^- .*updatedAt.* as expectedUpdatedAt\.$/m);
+    }
+    expect(mcpServerInstructions("agent", "readonly")).not.toContain(
+      "expectedUpdatedAt",
+    );
   });
 
   it("keeps the label and soft-delete rules", () => {

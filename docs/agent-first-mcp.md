@@ -58,7 +58,7 @@ Requirements:
 - Only what helps choose the right call and what no tool description says:
   - given an issue key, `get_issue` directly; starting on a project, `get_project`; ready work, `list_issues` with `status: "open"` and `unblockedOnly: true`;
   - several issues at once: `get_issue` with `ids`, `batch_create_issues`, `batch_update_issues`;
-  - never invent labels; durable knowledge goes in `save_memory`; deletes are soft (`full` only); the actor line.
+  - never invent labels; pass `expectedUpdatedAt` on issues others may be changing; durable knowledge goes in `save_memory`; deletes are soft (`full` only); the actor line.
 - Keep `instructions` in a named exported constant `MCP_SERVER_INSTRUCTIONS` so tests assert its length and presence on `initialize`.
 
 ### 2.3 Static MCP profiles
@@ -327,9 +327,9 @@ Result: 23 → 24 tools. `tools/list` bytes per profile: `full` 19,748 → 22,58
 
 A review of about 5,800 real calls: the API answers in about 1 ms, so what costs agents is the text they read. MCP only; REST, the dashboard and the desktop app keep their answers.
 
-- **`list_issues` with `query` shows the hit**: items carry `match: { in: "issue" | "comment", text }` instead of `descriptionSnippet`. `text` is the full-text fragment around the hit from the issue's best-ranked row, the one REST `/v1/search` shows, without markers and at most about 120 characters. The fragments of a page come from one query; filters, order and paging are unchanged. A query with no searchable word answers as before.
-- **Shorter server instructions**: what the tool descriptions already say (replace and delta semantics, `descriptionEdits`, `expectedUpdatedAt`, comment paging, purging) is gone, and an agent given an issue key is sent to `get_issue`, not `get_project`; the `get_project` description says the same.
+- **`list_issues` with `query` shows the hit**: when `query` has a searchable word, items carry `match: { in: "issue" | "comment", text }` instead of `descriptionSnippet`. `text` is the full-text fragment around the hit from the issue's best-ranked row, the one REST `/v1/search` shows, without markers and at most about 120 characters. The fragments of a page come from one query; filters, order and paging are unchanged. As before, a query of only spaces counts as none (items keep `descriptionSnippet`) and one of only punctuation matches nothing.
+- **Shorter server instructions**: what the tool descriptions already say (replace and delta semantics, `descriptionEdits`, comment paging, purging) is gone, and an agent given an issue key is sent to `get_issue`, not `get_project`; the `get_project` description says the same.
 - **Leaner `brief` reads**: `get_issue` with `brief` leaves out `createdBy`, `createdAt`, `startedAt`, `completedAt` and `canceledAt`, and lists `relations` as identifiers. Since those no longer carry a status, the open blockers are named in a top-level `blockedBy`, as in `list_issues`. Full reads don't change.
 - **Large `list_issues` pages** drop `descriptionSnippet` and `match` only when more than 50 items come back, not whenever `limit` is above 50.
 
-Result: instructions in characters (total / opening): `full` 1,269 / 509 → 443 / 248, `worker` 1,120 / 469 → 401 / 248, `readonly` 466 / 160 → 206 / 206. `tools/list` bytes per profile, +129 each: `full` 22,585 → 22,714, `worker` 19,499 → 19,628, `readonly` 8,581 → 8,710.
+Result: instructions in characters (total / opening): `full` 1,269 / 509 → 537 / 248, `worker` 1,120 / 469 → 495 / 248, `readonly` 466 / 160 → 206 / 206. `tools/list` bytes per profile, +129 each: `full` 22,585 → 22,714, `worker` 19,499 → 19,628, `readonly` 8,581 → 8,710.
