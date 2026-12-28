@@ -14,6 +14,7 @@ import { createTestApp } from "./helpers/test-app.js";
  */
 const SPEC_TOOLS = [
   "batch_create_issues",
+  "batch_update_issues",
   "list_projects",
   "get_project",
   "save_project",
@@ -57,7 +58,10 @@ const SPEC_TOOLS = [
  * TRC-212 lowered it: no per-tool `$schema` or safe-integer bounds, no
  * get_project `includeMilestones`, a shorter status help, 21092 -> 19502;
  * then list_issues' "Default 25.", get_memory `ids` and strict
- * descriptionEdits items, 19502 -> 19748).
+ * descriptionEdits items, 19502 -> 19748;
+ * TRC-220 added update_document `contentEdits` and save_memory `bodyEdits`, 19748 -> 20372;
+ * then `batch_update_issues`, whose item fields carry no descriptions, 20372 -> 22375;
+ * then get_issue `brief` and list_issues' snippet limit, 22375 -> 22585).
  *
  * `worker` and `readonly` (`/mcp?profile=`) get their own budgets, measured
  * the same way (TRC-204). They catch description growth within a profile;
@@ -67,12 +71,14 @@ const SPEC_TOOLS = [
  * readonly 9760 -> 9363; `get_issues` merged: worker 18184 -> 17719,
  * readonly 9363 -> 8898. TRC-211: worker 17719 -> 17746, readonly 8898 -> 8925.
  * TRC-212 (same steps as full): worker 17746 -> 16416 -> 16662, readonly
- * 8925 -> 8155 -> 8371.
+ * 8925 -> 8155 -> 8371. TRC-220: partial edits, worker 16662 -> 17286;
+ * `batch_update_issues`, worker 17286 -> 19289; `brief`, worker 19289 -> 19499,
+ * readonly 8371 -> 8581.
  */
 const SIZE_BASELINE_BYTES = {
-  full: 19748,
-  worker: 16662,
-  readonly: 8371,
+  full: 22585,
+  worker: 19499,
+  readonly: 8581,
 } as const;
 const maxBytes = (baseline: number) => Math.ceil(baseline * 1.03);
 
@@ -124,8 +130,8 @@ describe("MCP tool list", () => {
     expect(json).not.toContain("9007199254740991");
   });
 
-  it("registers 23 tools in total", async () => {
-    expect(await listTools()).toHaveLength(23);
+  it("registers 24 tools in total", async () => {
+    expect(await listTools()).toHaveLength(24);
   });
 
   it.each(Object.entries(SIZE_BASELINE_BYTES))(

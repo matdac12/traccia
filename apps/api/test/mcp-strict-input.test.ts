@@ -129,7 +129,7 @@ describe("strict tool input", () => {
   it("every tool refuses an unknown field", async () => {
     const agent = await setup();
     const { tools } = await agent.listTools();
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(24);
     for (const tool of tools) {
       const res = await call(agent, tool.name, { bogusField: true });
       expect(res.isError, tool.name).toBe(true);

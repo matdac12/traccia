@@ -129,6 +129,202 @@
     }
   },
   {
+    "name": "batch_update_issues",
+    "description": "Update up to 50 issues atomically (all or none). Each item: id plus save_issue's update fields, same meaning. An error names the item to fix. Returns items in input order.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "descriptionEdits": {
+                "minItems": 1,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "oldText": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "newText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "oldText",
+                    "newText"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "status": {
+                "type": "string"
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "description": "0/none, 1/urgent, 2/high, 3/medium, 4/low."
+              },
+              "estimate": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "assignee": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "you"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "milestone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "blockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "related": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addBlockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeBlockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addBlocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeBlocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addRelated": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeRelated": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "comment": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expectedUpdatedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "create_attachment",
     "description": "Attach a file (e.g. a screenshot) to an issue or comment. Give exactly one of contentBase64 (max ~5 MB decoded) or sourceUrl (public HTTPS, downloaded by the server). Returns a markdown snippet to paste.",
     "inputSchema": {
@@ -322,7 +518,7 @@
   },
   {
     "name": "get_issue",
-    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones.",
+    "description": "Get one issue (id) with its full markdown description, or up to 20 (ids) as { items, notFound }. `include` defaults to comments, attachments, children, relations for id and to children, relations for ids; add 'activity' for the change log. Comments: the 3 newest (oldest first) plus commentCount; pass commentsNextCursor as commentsCursor for older ones. More than 5 ids default to brief.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -351,6 +547,10 @@
               "relations"
             ]
           }
+        },
+        "brief": {
+          "description": "Cut the description, and only the newest comment, to ~500 chars (cut text is marked); false = full.",
+          "type": "boolean"
         },
         "commentsLimit": {
           "description": "Default 3.",
@@ -609,7 +809,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Default 25.",
+          "description": "Default 25. Above 50: no descriptionSnippet.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250
@@ -1059,6 +1259,29 @@
           "description": "Markdown; replaces the whole text.",
           "type": "string"
         },
+        "bodyEdits": {
+          "description": "Update only, not with body: like save_issue descriptionEdits.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string",
+                "minLength": 1
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "oldText",
+              "newText"
+            ],
+            "additionalProperties": false
+          }
+        },
         "tags": {
           "description": "Replaces the whole set.",
           "type": "array",
@@ -1188,6 +1411,29 @@
           "description": "Replace UTF-8 text content in place (text/markdown, text/plain, application/json only). Keeps id and URL stable.",
           "type": "string"
         },
+        "contentEdits": {
+          "description": "Not with content: edits the text, like save_issue descriptionEdits.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string",
+                "minLength": 1
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "oldText",
+              "newText"
+            ],
+            "additionalProperties": false
+          }
+        },
         "expectedUpdatedAt": {
           "type": "string"
         }
@@ -1199,7 +1445,7 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": false
     }
   }

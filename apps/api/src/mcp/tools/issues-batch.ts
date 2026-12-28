@@ -11,6 +11,7 @@ import { strictObject } from "../schema.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE } from "./helpers.js";
 import {
+  atItem,
   DESCRIPTION_EDITS_ON_CREATE,
   priority,
   resolveMilestoneRef,
@@ -127,18 +128,8 @@ export function registerIssueBatchTools(server: McpServer, ctx: McpContext) {
         const byRef = refIndex(items);
         /** Prefixes an item's failure with its index and ref. */
         const at = <T>(i: number, fn: () => T): T => {
-          try {
-            return fn();
-          } catch (err) {
-            if (!(err instanceof ServiceError)) throw err;
-            const ref = items[i]?.ref;
-            const where = ref ? `items[${i}] (ref '${ref}')` : `items[${i}]`;
-            throw new ServiceError(
-              err.code,
-              `${where}: ${err.message}`,
-              err.details,
-            );
-          }
+          const ref = items[i]?.ref;
+          return atItem(ref ? `items[${i}] (ref '${ref}')` : `items[${i}]`, fn);
         };
         const order = parentOrder(items, byRef);
         const batchIndex = (ref: string) => byRef.get(ref.trim());

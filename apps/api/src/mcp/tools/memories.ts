@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { mcpPaginationShape, ServiceError } from "@traccia/shared";
 import { z } from "zod";
 import type { Memory } from "../../service/memories.js";
+import { textEdits } from "../schema.js";
 import type { McpContext } from "../server.js";
 import { CREATE_OR_UPDATE, defineTool, READ_ONLY } from "./helpers.js";
 import { MAX_BATCH_GET } from "./issues.js";
@@ -147,6 +148,9 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext) {
         .string()
         .optional()
         .describe("Markdown; replaces the whole text."),
+      bodyEdits: textEdits.describe(
+        "Update only, not with body: like save_issue descriptionEdits.",
+      ),
       tags: z.array(z.string()).optional().describe("Replaces the whole set."),
       supersededBy: z
         .string()
