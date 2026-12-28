@@ -129,6 +129,202 @@
     }
   },
   {
+    "name": "batch_update_issues",
+    "description": "Update up to 50 issues atomically (all or none). Each item: id plus save_issue's update fields, same meaning. An error names the item to fix. Returns items in input order.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "descriptionEdits": {
+                "minItems": 1,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "oldText": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "newText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "oldText",
+                    "newText"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "status": {
+                "type": "string"
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "description": "0/none, 1/urgent, 2/high, 3/medium, 4/low."
+              },
+              "estimate": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "assignee": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "you"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "milestone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "blockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "related": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addBlockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeBlockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addBlocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeBlocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "addRelated": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removeRelated": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "comment": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expectedUpdatedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "create_attachment",
     "description": "Attach a file (e.g. a screenshot) to an issue or comment. Give exactly one of contentBase64 (max ~5 MB decoded) or sourceUrl (public HTTPS, downloaded by the server). Returns a markdown snippet to paste.",
     "inputSchema": {

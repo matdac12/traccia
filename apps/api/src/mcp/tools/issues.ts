@@ -8,7 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db/connection.js";
-import type { DbHandle } from "../../service/context.js";
+import type { DbHandle, Tx } from "../../service/context.js";
 import { milestones } from "../../db/schema.js";
 import {
   type Attachment,
@@ -24,6 +24,8 @@ import {
   type Issue,
   type IssueDetail,
   type IssueUpdateHook,
+  type UpdateInBatch,
+  assertFresh,
   findIssues,
   resolveIssue,
 } from "../../service/issues.js";
@@ -37,7 +39,7 @@ import {
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
-import { textEdits } from "../schema.js";
+import { strictObject, textEdits } from "../schema.js";
 import { CREATE_OR_UPDATE, READ_ONLY } from "./helpers.js";
 import type { McpContext } from "../server.js";
 import {
@@ -99,6 +101,52 @@ const commentsPageShape = {
     .optional()
     .describe("Previous commentsNextCursor: the page before it."),
 };
+
+/** Most issues one `batch_update_issues` call updates. */
+export const MAX_BATCH_UPDATE = 50;
+
+/**
+ * What `save_issue` and a `batch_update_issues` item take besides `id`. Bare:
+ * only `save_issue` adds the descriptions, so `tools/list` carries them once.
+ */
+const issueFields = {
+  title: z.string().optional(),
+  project: z.string().optional(),
+  description: z.string().optional(),
+  descriptionEdits: textEdits,
+  status: status.optional(),
+  priority: priority.optional(),
+  estimate: z.number().int().min(0).nullable().optional(),
+  assignee: z.enum(["agent", "you"]).nullable().optional(),
+  labels: refs,
+  milestone: z.string().nullable().optional(),
+  parentId: z.string().nullable().optional(),
+  blockedBy: refs,
+  blocks: refs,
+  related: refs,
+  addLabels: refs,
+  removeLabels: refs,
+  addBlockedBy: refs,
+  removeBlockedBy: refs,
+  addBlocks: refs,
+  removeBlocks: refs,
+  addRelated: refs,
+  removeRelated: refs,
+  comment: z.string().trim().min(1).optional(),
+  expectedUpdatedAt: z.string().optional(),
+};
+const updateItem = strictObject({ id: z.string(), ...issueFields });
+type UpdateItem = z.infer<typeof updateItem>;
+
+/** Runs `fn` for one batch item; a failure starts with `where` (`items[i]`...). */
+export function atItem<T>(where: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (!(err instanceof ServiceError)) throw err;
+    throw new ServiceError(err.code, `${where}: ${err.message}`, err.details);
+  }
+}
 
 /** Milestone by name or id inside one project; the error lists what exists. */
 export function resolveMilestoneRef(
@@ -311,77 +359,94 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
         "Create (no id; needs title + project) or update (with id; only given fields change). `labels`, `blockedBy`, `blocks`, `related` REPLACE the whole set; `add*`/`remove*` (e.g. addLabels, removeBlockedBy) edit it instead, never both on one set. Labels must exist (list_issue_labels). `comment` is added in the same atomic write. Prefer descriptionEdits over description for small changes on long issues. `project` on update moves the issue (identifier kept; parent/milestone reset). expectedUpdatedAt fails on concurrent edits.",
       inputSchema: {
         id: z.string().optional(),
-        title: z.string().optional(),
-        project: z.string().optional().describe("Project key, name or id."),
-        description: z
-          .string()
-          .optional()
-          .describe("Markdown; replaces the whole text."),
-        descriptionEdits: textEdits.describe(
+        ...issueFields,
+        project: issueFields.project.describe("Project key, name or id."),
+        description: issueFields.description.describe(
+          "Markdown; replaces the whole text.",
+        ),
+        descriptionEdits: issueFields.descriptionEdits.describe(
           "Update only, not with description: exact replacements applied in order; each oldText must match once.",
         ),
-        status: status.optional().describe(`${STATUS_HELP} Default: Backlog.`),
-        priority: priority.optional(),
-        estimate: z.number().int().min(0).nullable().optional(),
-        assignee: z
-          .enum(["agent", "you"])
-          .nullable()
-          .optional()
-          .describe("null unassigns."),
-        labels: z.array(z.string()).optional(),
-        milestone: z
-          .string()
-          .nullable()
-          .optional()
-          .describe("Milestone name or id; null clears."),
-        parentId: z
-          .string()
-          .nullable()
-          .optional()
-          .describe("Parent issue (same project); null detaches."),
-        blockedBy: z
-          .array(z.string())
-          .optional()
-          .describe("Issues blocking this one."),
-        blocks: z
-          .array(z.string())
-          .optional()
-          .describe("Issues this one blocks."),
-        related: z
-          .array(z.string())
-          .optional()
-          .describe("Loosely related issues (symmetric, non-blocking)."),
-        addLabels: refs,
-        removeLabels: refs,
-        addBlockedBy: refs,
-        removeBlockedBy: refs,
-        addBlocks: refs,
-        removeBlocks: refs,
-        addRelated: refs,
-        removeRelated: refs,
-        comment: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe(
-            "Optional markdown comment added atomically with this save.",
-          ),
-        expectedUpdatedAt: z.string().optional(),
+        status: issueFields.status.describe(`${STATUS_HELP} Default: Backlog.`),
+        assignee: issueFields.assignee.describe("null unassigns."),
+        milestone: issueFields.milestone.describe(
+          "Milestone name or id; null clears.",
+        ),
+        parentId: issueFields.parentId.describe(
+          "Parent issue (same project); null detaches.",
+        ),
+        blockedBy: issueFields.blockedBy.describe("Issues blocking this one."),
+        blocks: issueFields.blocks.describe("Issues this one blocks."),
+        related: issueFields.related.describe(
+          "Loosely related issues (symmetric, non-blocking).",
+        ),
+        comment: issueFields.comment.describe(
+          "Optional markdown comment added atomically with this save.",
+        ),
       },
     },
     (args) =>
       runLogged(ctx, "save_issue", () => {
-        const { id, milestone, comment, ...input } = args;
-        const { edits, fields } = splitEdits(input);
-        assertEdits(edits, !id);
+        const { id, ...input } = args;
+        if (!id) return createIssue(input);
         try {
-          return id
-            ? updateIssue(id, fields, milestone, edits, comment)
-            : createIssue(fields, milestone, edits, comment);
+          const saved = services.issues.updateMany(actor, (tx, update) =>
+            updateIssue(tx, update, { id, ...input }),
+          );
+          return toolResult(issueAck(saved.issue, saved.commentId));
         } catch (err) {
           return explainConflict(err);
         }
+      }),
+  );
+
+  server.registerTool(
+    "batch_update_issues",
+    {
+      annotations: CREATE_OR_UPDATE,
+      description: `Update up to ${MAX_BATCH_UPDATE} issues atomically (all or none). Each item: id plus save_issue's update fields, same meaning. An error names the item to fix. Returns items in input order.`,
+      inputSchema: {
+        items: z.array(updateItem).min(1).max(MAX_BATCH_UPDATE),
+      },
+    },
+    ({ items }) =>
+      runLogged(ctx, "batch_update_issues", () => {
+        const acks = services.issues.updateMany(actor, (tx, update) => {
+          // Every item is resolved and checked for staleness before the first
+          // write: an item can re-stamp another one (a project move takes the
+          // sub-issues along), and that is not a concurrent edit.
+          const seen = new Map<string, number>();
+          const found = items.map(({ id, expectedUpdatedAt }, i) =>
+            atItem(`items[${i}] (${id})`, () => {
+              const issue = resolveIssue(tx, id);
+              const first = seen.get(issue.id);
+              if (first !== undefined) {
+                throw new ServiceError(
+                  "validation_error",
+                  `items[${first}] and items[${i}] are the same issue (${issue.identifier}). Merge them into one item. Nothing was saved.`,
+                );
+              }
+              seen.set(issue.id, i);
+              try {
+                assertFresh(issue, expectedUpdatedAt);
+              } catch (err) {
+                explainConflict(err);
+              }
+              return issue;
+            }),
+          );
+          const saved = items.map(
+            ({ expectedUpdatedAt: _checked, ...item }, i) =>
+              atItem(`items[${i}] (${found[i]?.identifier})`, () =>
+                updateIssue(tx, update, item),
+              ),
+          );
+          // Read again for the same reason: the acks carry the final stamps.
+          return saved.map(({ issue, commentId }) =>
+            issueAck(resolveIssue(tx, issue.id), commentId),
+          );
+        });
+        return toolResult({ items: acks });
       }),
   );
 
@@ -425,25 +490,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
     };
   }
 
-  type Fields = {
-    title?: string;
-    project?: string;
-    description?: string;
-    descriptionEdits?: Array<{ oldText: string; newText: string }>;
-    status?: string;
-    priority?: string | number;
-    estimate?: number | null;
-    assignee?: "agent" | "you" | null;
-    parentId?: string | null;
-    expectedUpdatedAt?: string;
-  };
-
-  function createIssue(
-    fields: Fields,
-    milestone: string | null | undefined,
-    edits: SetEdits,
-    comment: string | undefined,
-  ) {
+  function createIssue(args: Omit<UpdateItem, "id">) {
+    const { milestone, comment, ...input } = args;
+    const { edits, fields } = splitEdits(input);
+    assertEdits(edits, true);
     const {
       title,
       project: projectRef,
@@ -481,36 +531,35 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       { ...rest, title, project: projectRef, milestoneId },
       saved.hook,
     );
-    return presentSaved(created, saved.commentId());
+    return toolResult(issueAck(created, saved.commentId()));
   }
 
-  function updateIssue(
-    id: string,
-    fields: Fields,
-    milestone: string | null | undefined,
-    edits: SetEdits,
-    comment: string | undefined,
-  ) {
-    const issue = resolveIssue(db, id);
+  /** One `save_issue` update or batch item, inside `updateMany`'s transaction. */
+  function updateIssue(tx: Tx, update: UpdateInBatch, item: UpdateItem) {
+    const { id, milestone, comment, ...input } = item;
+    const { edits, fields } = splitEdits(input);
+    assertEdits(edits, false);
+    const issue = resolveIssue(tx, id);
     const project = fields.project
-      ? resolveProject(db, fields.project)
+      ? resolveProject(tx, fields.project)
       : undefined;
     const milestoneId =
       milestone === undefined || milestone === null
         ? milestone
-        : resolveMilestoneRef(db, project?.id ?? issue.projectId, milestone);
+        : resolveMilestoneRef(tx, project?.id ?? issue.projectId, milestone);
     // The optimistic-concurrency check runs first; then fields, labels,
     // relation sets and deltas, project move and the comment commit
     // atomically: any failure leaves the issue untouched.
     const { labels, ...deltas } = edits;
     const saved = saveHook(deltas, comment);
-    const updated = services.issues.update(
-      actor,
+    const updated = update(
       issue.identifier,
       { ...fields, labels, milestoneId },
       saved.hook,
     );
-    return presentSaved(updated, saved.commentId());
+    // The row the save returned is the stored one: labels, relations and
+    // comments never touch the issue row.
+    return { issue: updated, commentId: saved.commentId() };
   }
 
   /**
@@ -562,15 +611,6 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
       return changed;
     };
     return { hook, commentId: () => commentId };
-  }
-
-  /**
-   * The compact ack: the agent already has what it sent; get_issue reads the
-   * rest. `issue` is the row the save returned: labels, relations and
-   * comments never touch the issue row, so it is the stored one.
-   */
-  function presentSaved(issue: Issue, commentId?: string) {
-    return toolResult(issueAck(issue, commentId));
   }
 }
 

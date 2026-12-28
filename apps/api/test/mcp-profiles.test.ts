@@ -40,6 +40,7 @@ const EXPECTED_ANNOTATIONS: Record<string, typeof READ> = {
   list_issue_labels: READ,
   save_issue: CREATE,
   batch_create_issues: CREATE,
+  batch_update_issues: CREATE,
   save_comment: CREATE,
   create_attachment: CREATE,
   save_memory: CREATE,
@@ -72,10 +73,11 @@ const READONLY_TOOLS = [
   "list_projects",
 ];
 
-/** Spec §2.3 `worker`: the 11 readonly tools plus the 7 everyday writes. */
+/** Spec §2.3 `worker`: the 11 readonly tools plus the 8 everyday writes. */
 const WORKER_TOOLS = [
   ...READONLY_TOOLS,
   "batch_create_issues",
+  "batch_update_issues",
   "create_attachment",
   "create_document",
   "save_comment",
@@ -240,7 +242,7 @@ describe("MCP profiles", () => {
   it("serves the everyday execution set for profile=worker", async () => {
     const names = await toolNames(await connect("?profile=worker"));
     expect([...names].sort()).toEqual(WORKER_TOOLS);
-    expect(names).toHaveLength(18);
+    expect(names).toHaveLength(19);
   });
 
   it("keeps the full registration order within a profile", async () => {
@@ -253,6 +255,7 @@ describe("MCP profiles", () => {
 
   it.each([
     ["readonly", "save_issue"],
+    ["readonly", "batch_update_issues"],
     ["readonly", "delete"],
     ["worker", "delete"],
     ["worker", "restore"],

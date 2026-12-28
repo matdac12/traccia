@@ -228,8 +228,137 @@ export function applyDescriptionEdits(
   });
 }
 
+/**
+ * A stale `expectedUpdatedAt` is a `conflict`; the details carry the current one.
+ */
+export function assertFresh(
+  issue: Issue,
+  expectedUpdatedAt: string | undefined,
+): void {
+  if (
+    expectedUpdatedAt !== undefined &&
+    expectedUpdatedAt !== issue.updatedAt
+  ) {
+    throw new ServiceError("conflict", "Issue was modified since it was read", {
+      currentUpdatedAt: issue.updatedAt,
+    });
+  }
+}
+
+/** The body of `update` (see there) in the caller's transaction. */
+function updateIssueTx(
+  tx: Tx,
+  actor: Actor,
+  ref: string,
+  input: UpdateIssueInput,
+  hook?: IssueUpdateHook,
+): Issue {
+  const { expectedUpdatedAt, ...patch } = parseInput(
+    updateIssueInputSchema,
+    input,
+  );
+  assertTextOrEdits(patch, "description", "descriptionEdits");
+  const issue = resolveIssue(tx, ref);
+  assertFresh(issue, expectedUpdatedAt);
+  const now = nowIso();
+  const set: Partial<typeof issues.$inferInsert> = {};
+  const log = (type: ActivityType, data: Record<string, unknown>) =>
+    recordActivity(tx, issue.id, actor, type, data, now);
+
+  if (patch.title !== undefined && patch.title !== issue.title) {
+    set.title = patch.title;
+    log("title_changed", { from: issue.title, to: patch.title });
+  }
+  const description = patch.descriptionEdits
+    ? applyDescriptionEdits(issue.description, patch.descriptionEdits)
+    : patch.description;
+  if (description !== undefined && description !== issue.description) {
+    set.description = description;
+    log("description_changed", { oldLength: issue.description.length });
+  }
+  if (patch.status !== undefined && patch.status !== issue.status) {
+    Object.assign(set, {
+      status: patch.status,
+      ...statusTimestamps(patch.status, issue, now),
+    });
+    log("status_changed", { from: issue.status, to: patch.status });
+  }
+  if (patch.priority !== undefined && patch.priority !== issue.priority) {
+    set.priority = patch.priority;
+    log("priority_changed", { from: issue.priority, to: patch.priority });
+  }
+  if (patch.estimate !== undefined && patch.estimate !== issue.estimate) {
+    set.estimate = patch.estimate;
+    log("estimate_changed", { from: issue.estimate, to: patch.estimate });
+  }
+  if (patch.assignee !== undefined && patch.assignee !== issue.assignee) {
+    set.assignee = patch.assignee;
+    log("assignee_changed", { from: issue.assignee, to: patch.assignee });
+  }
+  // project / parent / milestone: see issue-structure.ts
+  Object.assign(
+    set,
+    applyStructureChanges(
+      tx,
+      issue,
+      patch.project ? resolveProject(tx, patch.project) : null,
+      patch,
+      actor,
+      now,
+    ),
+  );
+  // sort_order is ordering, not content: no activity row.
+  if (patch.sortOrder !== undefined && patch.sortOrder !== issue.sortOrder) {
+    set.sortOrder = patch.sortOrder;
+  }
+
+  // Strictly later than the row's current stamp, even within one
+  // millisecond, so a second save with the old `expectedUpdatedAt`
+  // always conflicts.
+  const updatedAt = new Date(
+    Math.max(Date.parse(now), Date.parse(issue.updatedAt) + 1),
+  ).toISOString();
+  const bump = (values: Partial<typeof issues.$inferInsert>) =>
+    tx
+      .update(issues)
+      .set({ ...values, updatedAt })
+      .where(eq(issues.id, issue.id))
+      .returning()
+      .get();
+  // Fields land first, so labels and the hook see the saved issue: a
+  // project move resolves label names against the target project.
+  const fieldsChanged = Object.keys(set).length > 0;
+  const saved = fieldsChanged ? bump(set) : issue;
+
+  // Same transaction: an unknown label name rolls back the whole update.
+  let labelsChanged = false;
+  if (patch.labels !== undefined) {
+    const { added, removed } = setIssueLabels(
+      tx,
+      actor,
+      issue.id,
+      patch.labels,
+    );
+    labelsChanged = added.length + removed.length > 0;
+  }
+  const extraChanged = (hook?.(tx, saved, actor) ?? false) || labelsChanged;
+  if (!fieldsChanged && !extraChanged) return issue;
+  const updated = fieldsChanged ? saved : bump({});
+  if (set.title !== undefined || set.description !== undefined) {
+    indexIssue(tx, updated);
+  }
+  return updated;
+}
+
 /** Creates one issue inside a `createMany` transaction, as `actor`. */
 export type CreateInBatch = (input: CreateIssueInput) => Issue;
+
+/** Updates one issue inside an `updateMany` transaction, as `actor`. */
+export type UpdateInBatch = (
+  ref: string,
+  input: UpdateIssueInput,
+  hook?: IssueUpdateHook,
+) => Issue;
 
 export function createIssuesService(ctx: ServiceContext) {
   return {
@@ -367,113 +496,19 @@ export function createIssuesService(ctx: ServiceContext) {
       input: UpdateIssueInput,
       hook?: IssueUpdateHook,
     ): Issue {
-      const { expectedUpdatedAt, ...patch } = parseInput(
-        updateIssueInputSchema,
-        input,
+      return ctx.write((tx) => updateIssueTx(tx, actor, ref, input, hook));
+    },
+
+    /**
+     * Runs `fn` in one write transaction, where `update` updates an issue
+     * exactly like `update` does. If `fn` throws, nothing is kept.
+     */
+    updateMany<T>(actor: Actor, fn: (tx: Tx, update: UpdateInBatch) => T): T {
+      return ctx.write((tx) =>
+        fn(tx, (ref, input, hook) =>
+          updateIssueTx(tx, actor, ref, input, hook),
+        ),
       );
-      assertTextOrEdits(patch, "description", "descriptionEdits");
-      return ctx.write((tx) => {
-        const issue = resolveIssue(tx, ref);
-        if (expectedUpdatedAt && expectedUpdatedAt !== issue.updatedAt) {
-          throw new ServiceError(
-            "conflict",
-            "Issue was modified since it was read",
-            { currentUpdatedAt: issue.updatedAt },
-          );
-        }
-        const now = nowIso();
-        const set: Partial<typeof issues.$inferInsert> = {};
-        const log = (type: ActivityType, data: Record<string, unknown>) =>
-          recordActivity(tx, issue.id, actor, type, data, now);
-
-        if (patch.title !== undefined && patch.title !== issue.title) {
-          set.title = patch.title;
-          log("title_changed", { from: issue.title, to: patch.title });
-        }
-        const description = patch.descriptionEdits
-          ? applyDescriptionEdits(issue.description, patch.descriptionEdits)
-          : patch.description;
-        if (description !== undefined && description !== issue.description) {
-          set.description = description;
-          log("description_changed", { oldLength: issue.description.length });
-        }
-        if (patch.status !== undefined && patch.status !== issue.status) {
-          Object.assign(set, {
-            status: patch.status,
-            ...statusTimestamps(patch.status, issue, now),
-          });
-          log("status_changed", { from: issue.status, to: patch.status });
-        }
-        if (patch.priority !== undefined && patch.priority !== issue.priority) {
-          set.priority = patch.priority;
-          log("priority_changed", { from: issue.priority, to: patch.priority });
-        }
-        if (patch.estimate !== undefined && patch.estimate !== issue.estimate) {
-          set.estimate = patch.estimate;
-          log("estimate_changed", { from: issue.estimate, to: patch.estimate });
-        }
-        if (patch.assignee !== undefined && patch.assignee !== issue.assignee) {
-          set.assignee = patch.assignee;
-          log("assignee_changed", { from: issue.assignee, to: patch.assignee });
-        }
-        // project / parent / milestone: see issue-structure.ts
-        Object.assign(
-          set,
-          applyStructureChanges(
-            tx,
-            issue,
-            patch.project ? resolveProject(tx, patch.project) : null,
-            patch,
-            actor,
-            now,
-          ),
-        );
-        // sort_order is ordering, not content: no activity row.
-        if (
-          patch.sortOrder !== undefined &&
-          patch.sortOrder !== issue.sortOrder
-        ) {
-          set.sortOrder = patch.sortOrder;
-        }
-
-        // Strictly later than the row's current stamp, even within one
-        // millisecond, so a second save with the old `expectedUpdatedAt`
-        // always conflicts.
-        const updatedAt = new Date(
-          Math.max(Date.parse(now), Date.parse(issue.updatedAt) + 1),
-        ).toISOString();
-        const bump = (values: Partial<typeof issues.$inferInsert>) =>
-          tx
-            .update(issues)
-            .set({ ...values, updatedAt })
-            .where(eq(issues.id, issue.id))
-            .returning()
-            .get();
-        // Fields land first, so labels and the hook see the saved issue: a
-        // project move resolves label names against the target project.
-        const fieldsChanged = Object.keys(set).length > 0;
-        const saved = fieldsChanged ? bump(set) : issue;
-
-        // Same transaction: an unknown label name rolls back the whole update.
-        let labelsChanged = false;
-        if (patch.labels !== undefined) {
-          const { added, removed } = setIssueLabels(
-            tx,
-            actor,
-            issue.id,
-            patch.labels,
-          );
-          labelsChanged = added.length + removed.length > 0;
-        }
-        const extraChanged =
-          (hook?.(tx, saved, actor) ?? false) || labelsChanged;
-        if (!fieldsChanged && !extraChanged) return issue;
-        const updated = fieldsChanged ? saved : bump({});
-        if (set.title !== undefined || set.description !== undefined) {
-          indexIssue(tx, updated);
-        }
-        return updated;
-      });
     },
   };
 }
