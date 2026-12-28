@@ -324,3 +324,9 @@ A month of real calls showed where agents still spend text and turns. MCP only; 
 - **`list_issues` leaves out `descriptionSnippet`** when `limit` is above 50.
 
 Result: 23 → 24 tools. `tools/list` bytes per profile: `full` 19,748 → 22,585, `worker` 16,662 → 19,499, `readonly` 8,371 → 8,581. Of the 2,837 bytes on `full`, the partial edits cost 624, `batch_update_issues` 2,003 and `brief` 210.
+
+### Leaner reads
+
+A review of about 5,800 real calls: the API answers in about 1 ms, so what costs agents is the text they read. MCP only; REST, the dashboard and the desktop app keep their answers.
+
+- **`list_issues` with `query` shows the hit**: items carry `match: { in: "issue" | "comment", text }` instead of `descriptionSnippet`. `text` is the full-text fragment around the hit from the issue's best-ranked row, the one REST `/v1/search` shows, without markers and at most about 120 characters. The fragments of a page come from one query; filters, order and paging are unchanged. A query with no searchable word answers as before.

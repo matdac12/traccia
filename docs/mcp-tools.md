@@ -49,7 +49,7 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `query` | string | no | Full-text search (titles, descriptions, comments). |
+| `query` | string | no | Full-text search (titles, descriptions, comments); items show the hit in match, not descriptionSnippet. |
 | `project` | string | no | Project key, name or id. |
 | `status` | string \| string[] | no | Backlog, Todo, In Progress, In Review, Done, Canceled (any case; in_progress ok). "open" = all four unresolved. |
 | `assignee` | `agent` \| `you` \| `none` | no |  |
@@ -63,10 +63,10 @@ List issues, newest update first, as compact items (get_issue for full text). Fi
 | `orderBy` | `updatedAt` \| `createdAt` \| `priority` \| `sortOrder` \| `title` | no | Default updatedAt. |
 | `order` | `asc` \| `desc` | no | Default desc. |
 | `unblockedOnly` | boolean | no | Only issues with no unresolved blocker. |
-| `limit` | integer | no | Default 25. Above 50: no descriptionSnippet. |
+| `limit` | integer | no | Default 25. Above 50: no descriptionSnippet or match. |
 | `cursor` | string | no | Previous nextCursor. |
 
-**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0). With `limit` above 50 no item carries `descriptionSnippet`.
+**Returns:** `{ items, nextCursor? }`; `nextCursor` appears only while more pages remain. Each item is a compact issue: `identifier`, `title`, `status`, `priority`, `assignee`, `labels`, `project`, `milestone`, `parent`, `estimate`, `updatedAt`, `descriptionSnippet`, `deleted`, `blockedBy` (identifiers of live, unresolved blockers). Empty fields are omitted, so an item without `blockedBy` has no open blocker and one without `priority` has none (0). With a `query`, each item carries `match` instead of `descriptionSnippet`: `{ in, text }`, where `in` is `issue` (title or description) or `comment` and `text` is the fragment around the hit in the best-ranked of the issue's texts (at most about 120 characters). With `limit` above 50 no item carries `descriptionSnippet` or `match`.
 
 **Profiles:** full, worker, readonly
 

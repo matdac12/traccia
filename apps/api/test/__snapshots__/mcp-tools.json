@@ -709,7 +709,7 @@
       "type": "object",
       "properties": {
         "query": {
-          "description": "Full-text search (titles, descriptions, comments).",
+          "description": "Full-text search (titles, descriptions, comments); items show the hit in match, not descriptionSnippet.",
           "type": "string"
         },
         "project": {
@@ -809,7 +809,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Default 25. Above 50: no descriptionSnippet.",
+          "description": "Default 25. Above 50: no descriptionSnippet or match.",
           "type": "integer",
           "minimum": 1,
           "maximum": 250

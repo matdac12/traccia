@@ -36,6 +36,7 @@ import {
   patchRelatedTx,
   type RelationPatch,
 } from "../../service/relations.js";
+import { findMatches } from "../../service/search.js";
 import { decodeCursor, encodeCursor } from "../../rest/pagination.js";
 import { resolveUpdatedAfter } from "../duration.js";
 import { toolError, toolResult } from "../errors.js";
@@ -51,6 +52,7 @@ import {
   loadRefs,
   presentAttachment,
   presentComment,
+  presentMatch,
 } from "./present.js";
 import { runLogged } from "./run.js";
 import { mcpServices } from "./services.js";
@@ -87,7 +89,7 @@ export const MAX_BATCH_GET = 20;
 /** Above this many `ids`, `get_issue` answers `brief` unless told otherwise. */
 const BRIEF_ABOVE_IDS = 5;
 
-/** Above this `limit`, `list_issues` items carry no `descriptionSnippet`. */
+/** Above this `limit`, `list_issues` items carry no `descriptionSnippet` or `match`. */
 const SNIPPETS_UP_TO = 50;
 
 /** Comments `get_issue` returns when the caller does not ask for more. */
@@ -261,7 +263,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
         query: z
           .string()
           .optional()
-          .describe("Full-text search (titles, descriptions, comments)."),
+          .describe(
+            "Full-text search (titles, descriptions, comments); items show the hit in match, not descriptionSnippet.",
+          ),
         project: z.string().optional().describe("Project key, name or id."),
         status: oneOrMany(status)
           .optional()
@@ -290,7 +294,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
           .describe("Only issues with no unresolved blocker."),
         ...mcpPaginationShape,
         limit: mcpPaginationShape.limit.describe(
-          `Default ${LIST_ISSUES_LIMIT}. Above ${SNIPPETS_UP_TO}: no descriptionSnippet.`,
+          `Default ${LIST_ISSUES_LIMIT}. Above ${SNIPPETS_UP_TO}: no descriptionSnippet or match.`,
         ),
       },
     },
@@ -307,9 +311,21 @@ export function registerIssueTools(server: McpServer, ctx: McpContext) {
             : undefined,
         });
         const items = compactIssues(db, page.items);
-        if (limit && limit > SNIPPETS_UP_TO) {
-          for (const item of items) delete item.descriptionSnippet;
-        }
+        const withText = !limit || limit <= SNIPPETS_UP_TO;
+        const matches =
+          withText && query
+            ? findMatches(
+                db,
+                query,
+                page.items.map((issue) => issue.id),
+              )
+            : undefined;
+        items.forEach((item, i) => {
+          if (withText && !matches) return;
+          delete item.descriptionSnippet;
+          const hit = matches?.get(page.items[i]?.id ?? "");
+          if (hit) item.match = presentMatch(hit);
+        });
         return toolResult({
           items,
           ...compactObject({ nextCursor: page.nextCursor }),

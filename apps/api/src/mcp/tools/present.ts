@@ -10,6 +10,7 @@ import {
 import type { Attachment } from "../../service/attachments.js";
 import type { Comment } from "../../service/comments.js";
 import type { Issue } from "../../service/issues.js";
+import type { SearchResult } from "../../service/search.js";
 
 /** Drops null, undefined, empty strings and empty arrays (spec: omit empty fields). */
 export function compactObject<T extends Record<string, unknown>>(
@@ -46,6 +47,37 @@ function cutText(text: string, max: number): string {
 /** First line-collapsed chunk of a description, for list views. */
 export function descriptionSnippet(description: string): string {
   return cutText(description.replace(/\s+/g, " ").trim(), SNIPPET_CHARS);
+}
+
+/** Most characters a search `match` keeps, and how many of them before the hit. */
+const MATCH_CHARS = 120;
+const MATCH_LEAD_CHARS = 40;
+
+/**
+ * What a `list_issues` item says about its search hit: the row it is in and
+ * the fragment around it, line-collapsed and unmarked. The fragment counts
+ * words, so one with very long words is cut, keeping the first hit.
+ */
+export function presentMatch({ source, snippet }: SearchResult) {
+  const plain = (segments: typeof snippet) =>
+    segments
+      .map((s) => s.text)
+      .join("")
+      .replace(/\s+/g, " ");
+  const hit = Math.max(
+    snippet.findIndex((s) => s.match),
+    0,
+  );
+  let lead = plain(snippet.slice(0, hit)).trimStart();
+  const rest = plain(snippet.slice(hit)).trimEnd();
+  if (
+    lead.length > MATCH_LEAD_CHARS &&
+    lead.length + rest.length > MATCH_CHARS
+  ) {
+    // Never starts on the second half of a surrogate pair.
+    lead = `…${lead.slice(1 - MATCH_LEAD_CHARS).replace(/^[\uDC00-\uDFFF]/, "")}`;
+  }
+  return { in: source, text: cutText(lead + rest, MATCH_CHARS) };
 }
 
 /**
