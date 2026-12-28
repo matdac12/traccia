@@ -1,8 +1,26 @@
 #!/bin/sh
 # Local gate before anything leaves the machine: the full check the old CI would have run.
 # This repo has no CI; this hook is the enforcement point. Bypass with `git push --no-verify`.
+# A push that sends no new commits (a branch cut from main, a deletion) skips the check.
 set -e
 
 cd "$(git rev-parse --show-toplevel)"
+
+# Git passes the remote's name as $1 and one line per pushed ref on stdin.
+needs_check=no
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;; # all zeros: deleting a remote ref
+  esac
+  # If the commits cannot be listed, run the check.
+  new=$(git rev-list -n 1 "$local_sha" --not --remotes="$1") || new=unknown
+  if [ -n "$new" ]; then needs_check=yes; fi
+done
+
+if [ "$needs_check" = no ]; then
+  echo "pre-push: no new commits, skipping pnpm check"
+  exit 0
+fi
 
 pnpm check
