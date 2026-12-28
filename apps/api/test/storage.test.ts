@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -41,6 +42,18 @@ describe("LocalDiskStorage", () => {
 
     await storage.delete(key);
     await expect(storage.get(key)).rejects.toBeInstanceOf(StorageNotFoundError);
+  });
+
+  // A HEAD download destroys the stream unread: a late open that failed there
+  // was an uncaught error, which ends the server process.
+  it("holds the file open once get resolves, so removing it is harmless", async () => {
+    const key = generateStorageKey();
+    await storage.put(key, Buffer.from("hello"), meta);
+    const read = (await storage.get(key)).stream;
+    const unread = (await storage.get(key)).stream;
+    rmSync(path.join(dir, key));
+    unread.destroy();
+    expect((await readAll(read)).toString()).toBe("hello");
   });
 
   it("streams a Readable into storage", async () => {
