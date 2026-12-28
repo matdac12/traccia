@@ -54,6 +54,27 @@ describe("pooled MCP server client state", () => {
     expect(() => clearClientState(stuck)).toThrow(/client state/);
   });
 
+  it("the pool discards a server whose reset throws", () => {
+    let built = 0;
+    const p = createServerPool(
+      () => {
+        built += 1;
+        return build();
+      },
+      { reset: clearClientState },
+    );
+    const healthy = p.acquire("k");
+    const stuck = p.acquire("k");
+    // As after an SDK upgrade: clearing leaves the getter answering.
+    stuck.server.getClientVersion = () => ({ name: "a", version: "1" });
+    // The key already has an idle list, so a pooled stuck server would show.
+    p.release("k", healthy);
+    expect(() => p.release("k", stuck)).toThrow(/client state/);
+    expect(p.acquire("k")).toBe(healthy);
+    expect(p.acquire("k")).not.toBe(stuck);
+    expect(built).toBe(3);
+  });
+
   it("the pool clears a server before keeping it idle", () => {
     const reset: string[] = [];
     const p = createServerPool((key) => ({ key }), {
